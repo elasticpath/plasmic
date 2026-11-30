@@ -16,10 +16,7 @@ import {
   isStandaloneVariantGroup,
   isStyleVariant,
 } from "@/wab/shared/Variants";
-import {
-  allCustomFunctions,
-  componentToReferenced,
-} from "@/wab/shared/cached-selectors";
+import { allCustomFunctions } from "@/wab/shared/cached-selectors";
 import {
   getBuiltinComponentRegistrations,
   isBuiltinCodeComponent,
@@ -48,7 +45,7 @@ import {
   shouldWrapWithUsePlasmicAuth,
 } from "@/wab/shared/codegen/react-p/auth";
 import {
-  makeCssClassName,
+  getCssClassName,
   makeSerializedClassNameRef,
   serializeClassNames,
   serializeClassNamesCall,
@@ -78,6 +75,7 @@ import {
   getUsedGlobalVariantGroups,
   serializeGlobalVariantValues,
 } from "@/wab/shared/codegen/react-p/global-variants";
+import { getPlasmicImgLoader } from "@/wab/shared/codegen/react-p/image";
 import { optimizeGeneratedCodeForHostlessPackages } from "@/wab/shared/codegen/react-p/optimize-hostless-packages";
 import {
   makePageMetadataOutput,
@@ -170,6 +168,10 @@ import {
   serializeRootServerQueryTree,
 } from "@/wab/shared/codegen/react-p/server-queries";
 import {
+  collectComponentServerQueries,
+  serverQueryTreeHasQueries,
+} from "@/wab/shared/codegen/react-p/server-queries/collect";
+import {
   makeDataSourcesQueryTypeImports,
   makePlasmicQueryImports,
   makePlasmicServerRscComponentName,
@@ -234,7 +236,6 @@ import {
   assert,
   ensure,
   ensureArray,
-  isNonNil,
   tuple,
   uniqueName,
   withDefault,
@@ -265,17 +266,13 @@ import {
   jsonLit,
   code as toCode,
 } from "@/wab/shared/core/exprs";
+import { getImageAssetAlts } from "@/wab/shared/core/image-assets";
 import { ParamExportType } from "@/wab/shared/core/lang";
 import { walkDependencyTree } from "@/wab/shared/core/project-deps";
-import {
-  siteFinalStyleTokens,
-  siteFinalStyleTokensAllDeps,
-} from "@/wab/shared/core/site-style-tokens";
+import { siteFinalStyleTokens } from "@/wab/shared/core/site-style-tokens";
 import {
   CssProjectDependencies,
-  allImageAssets,
   allImportedStyleTokensWithProjectInfo,
-  allMixins,
 } from "@/wab/shared/core/sites";
 import {
   getComponentStateOnChangePropNames,
@@ -378,18 +375,17 @@ import {
 import { JsIdentifier } from "@/wab/shared/utils/regex-js-identifier";
 import { makeVariantComboSorter } from "@/wab/shared/variant-sort";
 import L, { repeat } from "lodash";
-import { shouldUsePlasmicImg } from "src/wab/shared/codegen/react-p/image";
 import type { SetRequired } from "type-fest";
 import { generateImageLoaderCode } from "./image/custom-loader";
 
 export function exportStyleConfig(
-  opts: SetRequired<Partial<ExportOpts>, "targetEnv">
+  opts: SetRequired<Partial<ExportOpts>, "targetEnv">,
 ): StyleConfig {
   const useCssModules = opts.stylesOpts?.scheme === "css-modules";
   const defaultStylesRules = [
     ...makeDefaultStylesRules(
       useCssModules ? "" : `${makeDefaultStyleClassNameBase(opts)}__`,
-      opts
+      opts,
     ),
     `.${makeDefaultStyleCompWrapperClassName(opts)} { display: grid; }`,
     `.${makeDefaultInlineClassName(opts)} { display: inline; }`,
@@ -415,9 +411,14 @@ export function exportProjectConfig(
     "targetEnv" | "platform" | "stylesOpts"
   >,
   indirect = false,
-  scheme: CodegenScheme = "blackbox"
+  scheme: CodegenScheme = "blackbox",
+  siteGenHelper = new SiteGenHelper(site, false),
 ): ProjectConfig {
-  const fontUsages = extractUsedFontsFromComponents(site, site.components);
+  const fontUsages = extractUsedFontsFromComponents(
+    site,
+    site.components,
+    siteGenHelper.makeTokenRefResolver(),
+  );
 
   const fontsCss =
     exportOpts?.fontOpts?.scheme === "none" ? "" : makeCssImports(fontUsages);
@@ -431,14 +432,14 @@ export function exportProjectConfig(
       : undefined;
 
   const resolver = new CssVarResolver(
-    siteFinalStyleTokensAllDeps(site),
-    allMixins(site, { includeDeps: "all" }),
-    allImageAssets(site, { includeDeps: "all" }),
+    siteGenHelper.allStyleTokensAndOverrides(),
+    siteGenHelper.allMixins(),
+    siteGenHelper.allImageAssets(),
     site.activeTheme,
     {
       useCssVariables: true,
       cssVariableInfix: loaderCssInfix,
-    }
+    },
   );
   const rootResetClass = makeRootResetClassName(projectId, exportOpts);
   const resetRule = mkComponentRootResetRule(rootResetClass, resolver);
@@ -458,7 +459,7 @@ export function exportProjectConfig(
           ? "normal"
           : "enforce",
       cssVariableInfix: loaderCssInfix,
-    }
+    },
   );
 
   const cssMixinPropVarsRules = makeMixinVarsRules(
@@ -469,7 +470,7 @@ export function exportProjectConfig(
       targetEnv: exportOpts.targetEnv,
       generateExternalCssVar: true,
       onlyBoxShadow: true,
-    }
+    },
   );
 
   const useCssModules = exportOpts?.stylesOpts?.scheme === "css-modules";
@@ -481,23 +482,22 @@ export function exportProjectConfig(
           : makeDefaultStyleClassNameBase(exportOpts),
         targetEnv: exportOpts.targetEnv,
         projectId,
-      })
+      }),
     )
     .join("\n");
 
   const hasStyleTokenOverrides = site.styleTokenOverrides.length > 0;
-  const siteGenHelper = new SiteGenHelper(site, false);
 
   const cssTokenVarsRules = makeCssTokenVarsRuleSets(
     site,
     siteFinalStyleTokens(site).flatMap((t) =>
-      genTokenVarDataWithVariants(t, site)
+      genTokenVarDataWithVariants(t, site),
     ),
     `.${makePlasmicTokensClassName(projectId, exportOpts)}`,
     {
       generateExternalToken: true,
       targetEnv: exportOpts.targetEnv,
-    }
+    },
   );
 
   const cssTokenOverrideVarsRules =
@@ -519,18 +519,18 @@ export function exportProjectConfig(
             }),
           repeat(
             `.${makePlasmicTokensOverrideClassName(projectId, exportOpts)}`,
-            2
+            2,
           ),
           {
             generateExternalToken: false,
             targetEnv: exportOpts.targetEnv,
-          }
+          },
         )
       : "";
 
   const layoutVarsRules = makeLayoutVarsRules(
     site,
-    `.${makePlasmicTokensClassName(projectId, exportOpts)}`
+    `.${makePlasmicTokensClassName(projectId, exportOpts)}`,
   );
 
   // Keyframes live in `plasmic.css` (non-module) so their names stay global.
@@ -558,7 +558,7 @@ ${animationsBlocks.varDecls}
           .map((dep) => {
             const depCssFile = makeProjectCssFileName(
               dep.projectId as ProjectId,
-              exportOpts
+              exportOpts,
             );
             // Loader outputs a flat directory structure with list of modules at same level.
             const depImportPath =
@@ -568,7 +568,7 @@ ${animationsBlocks.varDecls}
             return makeCssTaggedPlasmicImport(
               depImportPath,
               dep.projectId,
-              projectStyleCssImportName
+              projectStyleCssImportName,
             );
           })
           .join("\n");
@@ -576,7 +576,7 @@ ${animationsBlocks.varDecls}
   const splitsProviderBundle = makeSplitsProviderBundle(
     site,
     projectId,
-    exportOpts
+    exportOpts,
   );
 
   // Project module and style tokens provider not generated for plain export scheme.
@@ -591,7 +591,8 @@ ${animationsBlocks.varDecls}
       projectId,
       getCssProjectDependencies(site),
       projectModuleBundle,
-      exportOpts
+      exportOpts,
+      siteGenHelper,
     );
     dataTokensBundle = makeDataTokensBundle(site, projectId, exportOpts);
   }
@@ -603,7 +604,8 @@ ${animationsBlocks.varDecls}
     {
       projectModuleBundle,
     },
-    exportOpts
+    exportOpts,
+    siteGenHelper,
   );
 
   const cssRulesBody = `
@@ -655,22 +657,23 @@ function getCssProjectDependencies(site: Site): CssProjectDependencies {
 }
 
 export function computeSerializerSiteContext(
-  site: Site
+  site: Site,
+  siteGenHelper = new SiteGenHelper(site, false),
 ): SerializerSiteContext {
   return {
     projectFlags: getProjectFlags(site),
     cssProjectDependencies: getCssProjectDependencies(site),
     cssVarResolver: new CssVarResolver(
-      siteFinalStyleTokensAllDeps(site),
-      allMixins(site, { includeDeps: "all" }),
-      allImageAssets(site, { includeDeps: "all" }),
-      site.activeTheme
+      siteGenHelper.allStyleTokensAndOverrides(),
+      siteGenHelper.allMixins(),
+      siteGenHelper.allImageAssets(),
+      site.activeTheme,
     ),
     customFunctionToOwnerSite: new Map(
       allCustomFunctions(site).map(({ customFunction, site: refSite }) => [
         customFunction,
         refSite,
-      ])
+      ]),
     ),
   };
 }
@@ -708,7 +711,7 @@ export function exportReactPresentational(
     useCustomFunctionsStub: false,
     targetEnv: "codegen",
   },
-  siteCtx: SerializerSiteContext
+  siteCtx: SerializerSiteContext,
 ): ComponentExportOutput {
   if (!opts.relPathFromImplToManagedDir) {
     opts.relPathFromImplToManagedDir = ".";
@@ -720,7 +723,7 @@ export function exportReactPresentational(
     optimizeGeneratedCodeForHostlessPackages(
       component,
       site,
-      opts.isLivePreview ?? false
+      opts.isLivePreview ?? false,
     );
   const nodeNamer = makeNodeNamer(component);
   const reactHookSpecs = deriveReactHookSpecs(component, nodeNamer);
@@ -737,17 +740,18 @@ export function exportReactPresentational(
   }
 
   const usedGlobalVariantGroups = getUsedGlobalVariantGroups(
-    site,
+    componentGenHelper.siteHelper,
     component,
-    projectFlags
   );
   const variantComboChecker = makeVariantComboChecker(
     component,
     reactHookSpecs,
-    "triggers"
+    "triggers",
   );
 
-  const referencedComponents = componentToReferenced(component);
+  const referencedComponents = [
+    ...componentGenHelper.siteHelper.componentToReferenced(component),
+  ];
   // Also tack on subcomponents of this component, so Plasmic* always
   // have them imported
   for (const subComp of component.subComps) {
@@ -759,7 +763,7 @@ export function exportReactPresentational(
   // If the component has componentDataQueries, we will also need to use Fetcher
   const fetcherComponent = site.components.find(
     (c) =>
-      c.name === getBuiltinComponentRegistrations().PlasmicFetcher.meta.name
+      c.name === getBuiltinComponentRegistrations().PlasmicFetcher.meta.name,
   );
   if (
     fetcherComponent &&
@@ -817,9 +821,16 @@ export function exportReactPresentational(
     },
     fakeTpls,
     replacedHostlessComponentImportPath,
+    serverQueryTree: undefined,
     useRSC: !!opts.platformOptions?.nextjs?.appDir,
     hasServerQueries,
   };
+  if (ctx.useRSC && isPage) {
+    const tree = collectComponentServerQueries(ctx);
+    if (serverQueryTreeHasQueries(tree.rootNode)) {
+      ctx.serverQueryTree = tree;
+    }
+  }
 
   const isCodeComponentStub =
     opts.codeComponentStubs &&
@@ -828,7 +839,7 @@ export function exportReactPresentational(
   const componentName = makePlasmicComponentName(component);
   const styleImportName = makeCssFileName(
     opts.idFileNames ? makeComponentCssIdFileName(component) : componentName,
-    opts
+    opts,
   );
 
   return {
@@ -875,7 +886,7 @@ export function exportReactPresentational(
  */
 function serializeRenderModule(
   ctx: SerializerBaseContext,
-  referencedComponents: Component[]
+  referencedComponents: Component[],
 ) {
   const { component, site, siteCtx, projectConfig } = ctx;
   const opts = ctx.exportOpts;
@@ -883,11 +894,11 @@ function serializeRenderModule(
 
   const projectModuleBundle = ensure(
     projectConfig.projectModuleBundle,
-    "projectModuleBundle missing"
+    "projectModuleBundle missing",
   );
   const styleTokensProviderBundle = ensure(
     projectConfig.styleTokensProviderBundle,
-    "styleTokensProviderBundle missing"
+    "styleTokensProviderBundle missing",
   );
 
   const variantsType = serializeVariantsArgsType(ctx);
@@ -898,7 +909,7 @@ function serializeRenderModule(
     component,
     ctx.exportOpts,
     "managed",
-    ctx.aliases
+    ctx.aliases,
   );
   const renderFunc = serializeRenderFunc(ctx, referencedComponents);
   const descendantsLookup = serializeDescendantsLookup(ctx);
@@ -913,7 +924,7 @@ function serializeRenderModule(
     // The imports are used in the autogen directory.
     false,
     ctx.aliases,
-    ctx.replacedHostlessComponentImportPath
+    ctx.replacedHostlessComponentImportPath,
   );
 
   const componentName = makePlasmicComponentName(component);
@@ -956,7 +967,7 @@ const __wrapUserPromise = globalThis.__PlasmicWrapUserPromise ?? (async (loc, pr
             opts.relPathFromImplToManagedDir
           }/${makePlasmicServerRscComponentName(component)}`,
           component.uuid,
-          "rscServer"
+          "rscServer",
         )
       : "";
 
@@ -1037,14 +1048,14 @@ ${formatImports(
     component,
     site,
     projectConfig.projectId,
-    ctx.exportOpts
-  )
+    ctx.exportOpts,
+  ),
 )}
 ${makeStylesImports(
   siteCtx.cssProjectDependencies,
   component,
   projectConfig,
-  ctx.exportOpts
+  ctx.exportOpts,
 )}
 ${iconImports}
 ${makePictureImports(site, component, ctx.exportOpts, "managed")}
@@ -1150,7 +1161,7 @@ export default ${componentName};
 export function makeVariantComboChecker(
   component: Component,
   reactHookSpecs: ReactHookSpec[],
-  triggersRef: string
+  triggersRef: string,
 ) {
   const variantToSuperComp = getSuperComponentVariantToComponent(component);
 
@@ -1162,7 +1173,7 @@ export function makeVariantComboChecker(
     } else if (variantToSuperComp.has(variant)) {
       const superComp = ensure(
         variantToSuperComp.get(variant),
-        `variantToSuperComp is missing variant ${variant.name} (uuid: ${variant.uuid})`
+        `variantToSuperComp is missing variant ${variant.name} (uuid: ${variant.uuid})`,
       );
       const compKey = getExportedComponentName(superComp);
       return `(superContexts.${compKey} && superContexts.${compKey}.variants) || {}`;
@@ -1191,7 +1202,7 @@ export function makeVariantComboChecker(
       // variantSettings.
       const hook = ensure(
         reactHookSpecs.find((spec) => spec.sv === variant),
-        `Missing reactHookSpec for variant ${variant.name} (uuid: ${variant.uuid})`
+        `Missing reactHookSpec for variant ${variant.name} (uuid: ${variant.uuid})`,
       );
       return hook.serializeIsTriggeredCheck(triggersRef);
     } else if (isCodeComponentVariant(variant)) {
@@ -1228,55 +1239,40 @@ export function makeVariantComboChecker(
  * name nodes after its full path in the tree, etc.
  */
 export function makeNodeNamer(
-  component: Component
+  component: Component,
 ): (node: TplNode) => string | undefined {
   const uidToName = buildUidToNameMap(component);
   return makeNodeNamerFromMap(uidToName);
 }
 
 export function buildUidToNameMap(component: Component) {
-  const nodes = flattenTplsWithoutThrowawayNodes(component);
-  const nodeNames: [TplNode, string][] = nodes.map((node) => [
-    node,
-    nodeJsName(component, node),
-  ]);
-  function go<Id extends string | number>(getId: (x: TplNode) => Id) {
-    const idToName: Record<Id, string> = L(nodeNames)
-      .groupBy(([_node, name]) => name)
-      .toPairs()
-      .map(([name, group]) => {
-        if (group.length > 1) {
-          // If there are multiple with the same name, this can happen
-          // because some elements are explicitly named this, and some
-          // are derived to this name (<form/> has a derived name "form").
-          // In that case, we pick the actually explicitly named one.
-          const actuallyNamed = group.find(([t]) => isTplNamable(t) && t.name);
-          if (actuallyNamed) {
-            return [getId(actuallyNamed[0]), name];
-          } else {
-            // None is actually named, so none gets a name
-            return undefined;
-          }
-        } else {
-          // Only one thing with this name, so use it
-          return [getId(group[0][0]), name] as [Id, string];
-        }
-      })
-      .filter(isNonNil)
-      .fromPairs()
-      .value() as Record<Id, string>;
-    const root = component.tplTree;
-    if (!L.has(idToName, getId(root))) {
-      // Always make sure the root element has a name
-      const existingNames: string[] = Object.values(idToName);
-      const rootName = uniqueName(existingNames, "root", {
-        normalize: toVarName,
-      });
-      idToName[getId(root)] = rootName;
+  const owners = new Map<string, TplNode | undefined>();
+  for (const node of flattenTplsWithoutThrowawayNodes(component)) {
+    const name = nodeJsName(component, node);
+    if (!owners.has(name)) {
+      owners.set(name, node);
+      continue;
     }
-    return idToName;
+    // For a shared name, only the first explicitly named node keeps it.
+    const owner = owners.get(name);
+    if (!(owner && isTplNamable(owner) && owner.name)) {
+      owners.set(name, isTplNamable(node) && node.name ? node : undefined);
+    }
   }
-  return go((x) => x.uid);
+
+  const names: Record<number, string> = {};
+  for (const [name, owner] of owners) {
+    if (owner) {
+      names[owner.uid] = name;
+    }
+  }
+  const root = component.tplTree;
+  if (!Object.hasOwn(names, root.uid)) {
+    names[root.uid] = uniqueName(Object.values(names), "root", {
+      normalize: toVarName,
+    });
+  }
+  return names;
 }
 
 export function makeNodeNamerFromMap(uidToName: Record<number, string>) {
@@ -1316,7 +1312,7 @@ function renderFullViewportStyle(ctx: SerializerBaseContext): string {
 export function renderPage(
   ctx: SerializerBaseContext,
   page: PageComponent,
-  renderBody: string
+  renderBody: string,
 ): string {
   const sizeType = getPageComponentSizeType(page);
   if (sizeType === "stretch") {
@@ -1345,7 +1341,7 @@ export function renderPage(
 
 function serializeRenderFunc(
   ctx: SerializerBaseContext,
-  referencedComponents: Component[]
+  referencedComponents: Component[],
 ) {
   const { component } = ctx;
   const isPage = isPageComponent(component);
@@ -1355,14 +1351,14 @@ function serializeRenderFunc(
     ? generateSubstituteComponentCalls(
         referencedComponents,
         ctx.exportOpts,
-        ctx.aliases
+        ctx.aliases,
       )
     : [];
   const codeComponentHelpers = ctx.exportOpts.useCodeComponentHelpersRegistry
     ? generateCodeComponentsHelpersFromRegistry(
         referencedComponents,
         ctx.aliases,
-        ctx.exportOpts
+        ctx.exportOpts,
       )
     : [];
 
@@ -1373,7 +1369,7 @@ function serializeRenderFunc(
   if (component.subComps.length > 0) {
     renderBody = `
       <${makePlasmicSuperContextName(
-        component
+        component,
       )}.Provider value={{variants, args}}>
         ${renderBody}
       </${makePlasmicSuperContextName(component)}.Provider>
@@ -1442,7 +1438,7 @@ export function serializeComponentLocalVars(ctx: SerializerBaseContext) {
 
   const treeTriggers = serializeLocalStyleTriggers(ctx);
   const ccVariantTriggers = serializeCodeComponentVariantsTriggers(
-    component.tplTree
+    component.tplTree,
   );
   const superComps = getSuperComponents(component);
   const dataQueries = component.dataQueries.filter((q) => !!q.op);
@@ -1469,12 +1465,12 @@ export function serializeComponentLocalVars(ctx: SerializerBaseContext) {
         , [$props, $ctx, $refs]);`
         : ""
     }${
-    // Initialize server queries early so state init funcs can access $q.
-    // $stateRef is used to pass $state to the hook without creating a
-    // circular dependency (useDollarState needs $q, $q hook needs $state).
-    // After useDollarState runs, $stateRef is updated with the live $state proxy.
-    ctx.hasServerQueries
-      ? `
+      // Initialize server queries early so state init funcs can access $q.
+      // $stateRef is used to pass $state to the hook without creating a
+      // circular dependency (useDollarState needs $q, $q hook needs $state).
+      // After useDollarState runs, $stateRef is updated with the live $state proxy.
+      ctx.hasServerQueries
+        ? `
       ${
         component.states.length
           ? "const $stateRef = React.useRef<Record<string, unknown> | null>(null);"
@@ -1483,15 +1479,15 @@ export function serializeComponentLocalVars(ctx: SerializerBaseContext) {
       const $q = usePlasmicQueries(${
         useRscServerWrapper && isPage ? "pageQueryTree" : "serverQueryTree"
       }, { $ctx, $props, $state: ${
-          component.states.length ? "$stateRef.current" : "null"
-        } });
+        component.states.length ? "$stateRef.current" : "null"
+      } });
       `
-      : ""
-  }
+        : ""
+    }
 
     ${serializeGlobalVariantValues(
       ctx.usedGlobalVariantGroups,
-      projectConfig.projectModuleBundle
+      projectConfig.projectModuleBundle,
     )}
 
     ${
@@ -1540,7 +1536,7 @@ export function serializeComponentLocalVars(ctx: SerializerBaseContext) {
         ${dataQueries
           .map(
             (q) =>
-              `${toVarName(q.name)}: (${serializeComponentLevelQuery(q, ctx)})`
+              `${toVarName(q.name)}: (${serializeComponentLevelQuery(q, ctx)})`,
           )
           .join(",\n")}
       };
@@ -1580,10 +1576,10 @@ export function serializeComponentLocalVars(ctx: SerializerBaseContext) {
       .map(
         (superComp) =>
           `${getExportedComponentName(
-            superComp
+            superComp,
           )}: React.useContext(SUPER__${makePlasmicComponentName(
-            superComp
-          )}.Context)`
+            superComp,
+          )}.Context)`,
       )
       .join(",\n")}
   };
@@ -1615,7 +1611,7 @@ export function serializeLocalStyleTriggers(ctx: SerializerBaseContext) {
 
   return `
       ${L.uniq(
-        uniqTriggeredHookSpecs.flatMap((spec) => spec.getTriggerHooks())
+        uniqTriggeredHookSpecs.flatMap((spec) => spec.getTriggerHooks()),
       ).join("\n")}
       const triggers = {
         ${uniqTriggeredHookSpecs
@@ -1645,7 +1641,7 @@ export function serializeTplTagBase(
   node: TplTag,
   opts?: {
     additionalClassExprs?: string[];
-  }
+  },
 ) {
   const { component, reactHookSpecs, variantComboChecker } = ctx;
   const orderedVsettings = getOrderedExplicitVSettings(ctx, node);
@@ -1669,7 +1665,7 @@ export function serializeTplTagBase(
   }
 
   const triggeredHooks = reactHookSpecs.filter(
-    (spec) => spec.triggerNode === node
+    (spec) => spec.triggerNode === node,
   );
 
   let tag = node.tag;
@@ -1678,7 +1674,7 @@ export function serializeTplTagBase(
     const iconRefs = orderedVsettings
       .filter(
         (vs) =>
-          vs.attrs["outerHTML"] && isKnownImageAssetRef(vs.attrs["outerHTML"])
+          vs.attrs["outerHTML"] && isKnownImageAssetRef(vs.attrs["outerHTML"]),
       )
       .map((vs) => tuple(vs.attrs["outerHTML"] as ImageAssetRef, vs.variants));
     if (iconRefs.length === 1 && !!iconRefs[0][0].asset.dataUri) {
@@ -1690,15 +1686,21 @@ export function serializeTplTagBase(
             assetRef.asset.dataUri
               ? makeImportedAssetClassName(assetRef.asset, ctx.aliases)
               : "() => null",
-            variantCombo
-          )
+            variantCombo,
+          ),
         ),
         ctx.variantComboChecker,
-        jsLiteral("div")
+        jsLiteral("div"),
       ).value;
       tag = "PlasmicIcon__";
     }
     delete attrs["outerHTML"];
+  }
+
+  // <button> type can be "button", "reset", or "submit" (default).
+  // We don't offer "reset" and "submit" on <input>, so only "button" makes sense.
+  if (tag === "button" && !("type" in attrs)) {
+    attrs["type"] = codeLit("button").code;
   }
 
   if (tag === "img") {
@@ -1706,6 +1708,7 @@ export function serializeTplTagBase(
       attrs["alt"] = codeLit("").code;
     }
 
+<<<<<<< HEAD
     if (shouldUsePlasmicImg(node, ctx.projectFlags)) {
       tag = "PlasmicImg__";
       plasmicImgAttrStyles.forEach((prop) => {
@@ -1728,7 +1731,30 @@ export function serializeTplTagBase(
       });
       if (ctx.exportOpts.imageOpts.scheme === "cdn") {
         attrs["loader"] = generateImageLoaderCode(DEVFLAGS.imgOptimizerHost);
+=======
+    tag = "PlasmicImg__";
+    plasmicImgAttrStyles.forEach((prop) => {
+      const reactProp = toReactAttr(`display-${prop}`);
+      if (!(reactProp in attrs)) {
+        attrs[reactProp] = conditionalStyleProp(
+          ctx,
+          node,
+          orderedVsettings,
+          prop,
+          (val) =>
+            val
+              ? deriveSizeStyleValue(
+                  prop as any,
+                  ctx.cssVarResolver.tryResolveTokenOrMixinRef(val),
+                )
+              : undefined,
+        );
+>>>>>>> upstream/master
       }
+    });
+    const loader = getPlasmicImgLoader(ctx.exportOpts.imageOpts);
+    if (loader) {
+      attrs["loader"] = jsLiteral(loader);
     }
   }
 
@@ -1738,7 +1764,7 @@ export function serializeTplTagBase(
 
     const tplVarName = toVarName(state.tplNode.name);
     const stateVarName = toVarName(
-      isKnownNamedState(state) ? state.name : state.param.variable.name
+      isKnownNamedState(state) ? state.name : state.param.variable.name,
     );
     const statePath = [
       `"${tplVarName}"`,
@@ -1760,7 +1786,7 @@ export function serializeTplTagBase(
   const orderedCondStr = serializeDataConds(
     orderedVsettings.filter((vs) => shouldGenVariantSetting(ctx, vs)),
     variantComboChecker,
-    ctx.exprCtx
+    ctx.exprCtx,
   );
   return {
     orderedCondStr,
@@ -1773,7 +1799,7 @@ export function serializeTplTagBase(
 function mergeEventHandlers(
   userAttrs: Record<string, string>,
   builtinEventHandlers: Record<string, string[]>,
-  onChangeAttrs: Set<JsIdentifier> = new Set()
+  onChangeAttrs: Set<JsIdentifier> = new Set(),
 ) {
   const chainedFunctionCall = (code: string) =>
     `(${code}).apply(null, eventArgs);`;
@@ -1793,7 +1819,7 @@ function mergeEventHandlers(
   const chained = (
     attr: string,
     attrBuiltinEventHandlers: string[],
-    userAttr: string[]
+    userAttr: string[],
   ) => {
     return `async (...eventArgs: any) => {
         ${attrBuiltinEventHandlers.map(chainedFunctionCall).join("\n")}
@@ -1808,7 +1834,7 @@ function mergeEventHandlers(
     userAttrs[key] = chained(
       key,
       withoutNils(builtinEventHandlers[key]),
-      withoutNils([userAttrs[key]])
+      withoutNils([userAttrs[key]]),
     );
   }
 }
@@ -1829,7 +1855,7 @@ function serializeTplTag(ctx: SerializerBaseContext, node: TplTag) {
 
   let { attrs, orderedCondStr, tag, triggeredHooks } = serializeTplTagBase(
     ctx,
-    node
+    node,
   );
 
   if (attrs.children) {
@@ -1847,7 +1873,7 @@ function serializeTplTag(ctx: SerializerBaseContext, node: TplTag) {
     }
     if (isPlatformNextJs(ctx)) {
       const legacyBehavior = shouldUseLegacyBehavior(
-        ctx.exportOpts.platformVersion
+        ctx.exportOpts.platformVersion,
       );
       if (!legacyBehavior) {
         attrs["legacyBehavior"] = jsLiteral(false);
@@ -1873,7 +1899,7 @@ function serializeTplTag(ctx: SerializerBaseContext, node: TplTag) {
     serializedChildren,
     triggeredHooks,
     node === ctx.component.tplTree,
-    !node.name
+    !node.name,
   );
 
   const serializedRepped = serializeDataReps(ctx, node, serialized);
@@ -1883,7 +1909,7 @@ function serializeTplTag(ctx: SerializerBaseContext, node: TplTag) {
 
 export function makeComponentAliases(
   referencedComps: Component[],
-  platform: "react" | "nextjs" | "gatsby" | "tanstack"
+  platform: "react" | "nextjs" | "gatsby" | "tanstack",
 ) {
   const aliases = new Map<Component, string>();
   const usedNames = new Set<string>(getPlatformImportComponents(platform));
@@ -1905,14 +1931,14 @@ export function makeComponentAliases(
 
 function getDataPlasmicOverride(
   nodeName: string,
-  isPlasmicDefaultNodeName: boolean | undefined
+  isPlasmicDefaultNodeName: boolean | undefined,
 ): string {
   // For compability, we should keep addressing previous default names
   return [
     `overrides.${nodeName}`,
     ...(isPlasmicDefaultNodeName && nodeName in nodeNameBackwardsCompatibility
       ? ensureArray(nodeNameBackwardsCompatibility[nodeName]).map(
-          (name) => `overrides.${name}`
+          (name) => `overrides.${name}`,
         )
       : []),
   ].join(" ?? ");
@@ -1927,7 +1953,7 @@ function makeCreatePlasmicElement(
   serializedChildren: string[],
   triggeredHooks?: ReactHookSpec[],
   isRoot?: boolean,
-  isPlasmicDefaultNodeName?: boolean
+  isPlasmicDefaultNodeName?: boolean,
 ) {
   const keys = L.keys(attrs).sort();
   const hasChildren = serializedChildren.length > 0;
@@ -1936,36 +1962,31 @@ function makeCreatePlasmicElement(
   const isFakeTpl = ctx.fakeTpls.includes(node);
 
   const serializeComponentCall = (is$PropsCreated: boolean) => {
+    const serializedAttrs = [
+      !skinny && nodeName && !isFakeTpl
+        ? `data-plasmic-name={${jsLiteral(nodeName)}}`
+        : "",
+      nodeName && !isFakeTpl
+        ? `data-plasmic-override={${getDataPlasmicOverride(
+            nodeName,
+            isPlasmicDefaultNodeName,
+          )}}`
+        : "",
+      !skinny && isRoot ? `data-plasmic-root={true}` : "",
+      !skinny && isRoot ? `data-plasmic-for-node={forNode}` : "",
+      is$PropsCreated
+        ? `{...child$Props}`
+        : keys
+            .map((key) => `${serializedKeyValue(key, `${attrs[key]}`)}`)
+            .join("\n"),
+      triggeredHooks && triggeredHooks.length > 0
+        ? `data-plasmic-trigger-props={[${L.uniq(
+            triggeredHooks.flatMap((spec) => spec.getTriggerPropNames()),
+          ).join(", ")}]}`
+        : "",
+    ].filter((serializedAttr) => serializedAttr !== "");
     return `<${tagType}
-      ${
-        !skinny && nodeName && !isFakeTpl
-          ? `data-plasmic-name={${jsLiteral(nodeName)}}`
-          : ""
-      }
-      ${
-        nodeName && !isFakeTpl
-          ? `data-plasmic-override={${getDataPlasmicOverride(
-              nodeName,
-              isPlasmicDefaultNodeName
-            )}}`
-          : ""
-      }
-      ${!skinny && isRoot ? `data-plasmic-root={true}` : ""}
-      ${!skinny && isRoot ? `data-plasmic-for-node={forNode}` : ""}
-      ${
-        is$PropsCreated
-          ? `{...child$Props}`
-          : keys
-              .map((key) => `${serializedKeyValue(key, `${attrs[key]}`)}`)
-              .join("\n")
-      }
-      ${
-        triggeredHooks && triggeredHooks.length > 0
-          ? `data-plasmic-trigger-props={[${L.uniq(
-              triggeredHooks.flatMap((spec) => spec.getTriggerPropNames())
-            ).join(", ")}]}`
-          : ""
-      }
+      ${serializedAttrs.join("\n      ")}
       ${
         hasChildren
           ? `>
@@ -1991,7 +2012,7 @@ function makeCreatePlasmicElement(
       node.vsettings.some((vs) => {
         if (isKnownTplComponent(node)) {
           const arg = vs.args.find(
-            (vsArg) => vsArg.param === state.implicitState?.param
+            (vsArg) => vsArg.param === state.implicitState?.param,
           );
           return arg ? exprUsesCtxOrFreeVars(arg.expr) : false;
         } else {
@@ -2016,7 +2037,7 @@ function makeCreatePlasmicElement(
       : "undefined";
   const codeComponentStates = isTplCodeComponent(node)
     ? ctx.component.states.filter(
-        (state) => state.implicitState && state.tplNode === node
+        (state) => state.implicitState && state.tplNode === node,
       )
     : [];
   return `(() => {
@@ -2031,7 +2052,7 @@ function makeCreatePlasmicElement(
                 (state) => `{
               name: "${ensureKnownNamedState(state.implicitState).name}",
               plasmicStateName: "${getStateVarName(state)}"
-            }`
+            }`,
               )
               .join(",")}
           ], [${serializedDataRepsName}], ${codeComponentHelperName} ?? {}, child$Props)`
@@ -2045,7 +2066,7 @@ function makeCreatePlasmicElement(
               (state) => `{
             name: "${getStateVarName(state)}",
             initFunc: ${serializeInitFunc(state, ctx, true)}
-          }`
+          }`,
             )
             .join(",")}],
           [${serializedDataRepsName}])`
@@ -2062,7 +2083,7 @@ export function serializeTplComponentBase(
   node: TplComponent,
   opts?: {
     additionalClassExpr?: string[];
-  }
+  },
 ) {
   const { variantComboChecker } = ctx;
   const isFakeTpl = ctx.fakeTpls.includes(node);
@@ -2070,7 +2091,7 @@ export function serializeTplComponentBase(
 
   const slotParams = getSlotParams(node.component).filter(
     (p) =>
-      ctx.exportOpts.forceAllProps || p.exportType === ParamExportType.External
+      ctx.exportOpts.forceAllProps || p.exportType === ParamExportType.External,
   );
   const serializedChildren: string[] = [];
   for (const slotParam of slotParams) {
@@ -2090,7 +2111,7 @@ export function serializeTplComponentBase(
         if (
           ctx.componentGenHelper.siteHelper.shouldWrapSlotContentInDataCtxReader(
             node.component,
-            slotParam
+            slotParam,
           )
         ) {
           serialized = [wrapInDataCtxReader(asOneNode(serialized))];
@@ -2116,7 +2137,7 @@ export function serializeTplComponentBase(
   const orderedCondStr = serializeDataConds(
     orderedVsettings,
     variantComboChecker,
-    ctx.exprCtx
+    ctx.exprCtx,
   );
 
   // For code component, all CSS settings are applicable. Otherwise,
@@ -2144,7 +2165,7 @@ export function serializeTplComponentBase(
           ctx,
           node,
           orderedApplicableVSettings,
-          opts?.additionalClassExpr
+          opts?.additionalClassExpr,
         )
       : undefined;
   if (shouldIncludeClassName(node) && serializedAppicableClassName) {
@@ -2153,9 +2174,8 @@ export function serializeTplComponentBase(
         node.component.codeComponentMeta.classNameProp) ||
       "className";
     if (attrs[classNameProp]) {
-      attrs[
-        classNameProp
-      ] = `${attrs.className} + " " + ${serializedAppicableClassName}`;
+      attrs[classNameProp] =
+        `${attrs.className} + " " + ${serializedAppicableClassName}`;
     } else {
       attrs[classNameProp] = serializedAppicableClassName;
     }
@@ -2168,7 +2188,7 @@ export function serializeTplComponentBase(
       .forEach((state) => {
         assert(
           !!state.implicitState,
-          `${getStateDisplayName(state)} should be an implicit state`
+          `${getStateDisplayName(state)} should be an implicit state`,
         );
 
         const tplVarName = toVarName(state.tplNode!.name ?? "undefined");
@@ -2178,24 +2198,24 @@ export function serializeTplComponentBase(
           `"${toVarName(getLastPartOfImplicitStateName(state))}"`,
         ];
         const maybeOnChangePropName = getStateOnChangePropName(
-          state.implicitState
+          state.implicitState,
         );
         if (maybeOnChangePropName) {
           const pushEventHandler = (handlerCode: string) => {
             withDefaultFunc(
               builtinEventHandlers,
               maybeOnChangePropName,
-              () => []
+              () => [],
             ).push(handlerCode);
           };
           if (node.component.plumeInfo) {
             const plugin = getPlumeCodegenPlugin(node.component);
             pushEventHandler(`(...eventArgs) => {
               generateStateOnChangeProp($state, [${statePath}])(${
-              plugin?.genOnChangeEventToValue
-                ? `(${plugin.genOnChangeEventToValue}).apply(null, eventArgs)`
-                : "eventArgs[0]"
-            })}`);
+                plugin?.genOnChangeEventToValue
+                  ? `(${plugin.genOnChangeEventToValue}).apply(null, eventArgs)`
+                  : "eventArgs[0]"
+              })}`);
           } else if (
             isTplCodeComponent(node) &&
             isCodeComponentWithHelpers(node.component)
@@ -2203,29 +2223,28 @@ export function serializeTplComponentBase(
             const stateName = ensureKnownNamedState(state.implicitState).name;
             const codeComponentHelperName = getImportedCodeComponentHelperName(
               ctx.aliases,
-              node.component
+              node.component,
             );
             pushEventHandler(
-              `generateStateOnChangePropForCodeComponents($state, "${stateName}", [${statePath}], ${codeComponentHelperName})`
+              `generateStateOnChangePropForCodeComponents($state, "${stateName}", [${statePath}], ${codeComponentHelperName})`,
             );
           } else {
             pushEventHandler(
-              `generateStateOnChangeProp($state, [${statePath}])`
+              `generateStateOnChangeProp($state, [${statePath}])`,
             );
           }
         }
 
         if (isWritableState(state.implicitState)) {
           const plumeType = node.component.plumeInfo?.type ?? "";
-          attrs[
-            getStateValuePropName(state.implicitState!)
-          ] = `generateStateValueProp($state, [${statePath}])${
-            ["switch", "checkbox"].includes(plumeType)
-              ? `?? false`
-              : plumeType === "text-input"
-              ? `?? ""`
-              : ""
-          }`;
+          attrs[getStateValuePropName(state.implicitState!)] =
+            `generateStateValueProp($state, [${statePath}])${
+              ["switch", "checkbox"].includes(plumeType)
+                ? `?? false`
+                : plumeType === "text-input"
+                  ? `?? ""`
+                  : ""
+            }`;
         }
       });
 
@@ -2234,7 +2253,7 @@ export function serializeTplComponentBase(
       builtinEventHandlers,
       !isTplCodeComponent(node)
         ? getComponentStateOnChangePropNames(ctx.component, node)
-        : new Set()
+        : new Set(),
     );
   }
 
@@ -2252,7 +2271,7 @@ export function serializeTplComponentBase(
   }
 
   const triggeredHooks = ctx.reactHookSpecs.filter(
-    (spec) => spec.triggerNode === node
+    (spec) => spec.triggerNode === node,
   );
 
   return {
@@ -2277,9 +2296,8 @@ function serializeTplComponent(ctx: SerializerBaseContext, node: TplComponent) {
   }
 
   if (tplHasRef(node)) {
-    attrs[
-      node.component.codeComponentMeta?.refProp ?? "ref"
-    ] = `(ref) => { $refs[${jsLiteral(nodeName)}] = ref; }`;
+    attrs[node.component.codeComponentMeta?.refProp ?? "ref"] =
+      `(ref) => { $refs[${jsLiteral(nodeName)}] = ref; }`;
   }
 
   if (isRoot && isTplRootWithCodeComponentVariants(node)) {
@@ -2294,7 +2312,7 @@ function serializeTplComponent(ctx: SerializerBaseContext, node: TplComponent) {
     attrs,
     serializedChildren,
     triggeredHooks,
-    isRoot
+    isRoot,
   );
 
   componentStr = serializeDataReps(ctx, node, componentStr);
@@ -2305,7 +2323,7 @@ function serializeTplComponent(ctx: SerializerBaseContext, node: TplComponent) {
 export function serializeTplSlotArgsAsArray(
   ctx: SerializerBaseContext,
   param: Param,
-  nodes: TplNode[]
+  nodes: ReadonlyArray<TplNode>,
 ) {
   // If possible to serialize as a string prop, do so
   const asStringProp = maybeSerializeAsStringProp(ctx, nodes);
@@ -2319,7 +2337,7 @@ export function serializeTplSlotArgsAsArray(
 
 export function maybeSerializeAsStringProp(
   ctx: SerializerBaseContext,
-  nodes: TplNode[]
+  nodes: ReadonlyArray<TplNode>,
 ) {
   if (
     nodes.length === 1 &&
@@ -2336,17 +2354,17 @@ export function maybeSerializeAsStringProp(
     // to the data-binding demo
     const orderedVsettings = getOrderedExplicitVSettings(
       ctx,
-      nodes[0] as TplTextTag
+      nodes[0] as TplTextTag,
     );
     const value = serializeTplTextBlockContent(
       ctx,
       nodes[0],
-      orderedVsettings
+      orderedVsettings,
     ).value;
     const orderedCondStr = serializeDataConds(
       orderedVsettings,
       variantComboChecker,
-      ctx.exprCtx
+      ctx.exprCtx,
     );
     return [maybeCondExpr(orderedCondStr, value)];
   }
@@ -2356,7 +2374,7 @@ export function maybeSerializeAsStringProp(
 
 export function serializeTplSlotBase(
   ctx: SerializerBaseContext,
-  node: TplSlot
+  node: TplSlot,
 ) {
   const { variantComboChecker } = ctx;
   // Output either the argument passed in for this slot, or the defaultContents
@@ -2365,7 +2383,7 @@ export function serializeTplSlotBase(
   const orderedCondStr = serializeDataConds(
     orderedVsettings.filter((vs) => shouldGenVariantSetting(ctx, vs)),
     variantComboChecker,
-    ctx.exprCtx
+    ctx.exprCtx,
   );
   const isStyledSlot = isStyledTplSlot(node);
 
@@ -2386,7 +2404,7 @@ function serializeTplSlot(ctx: SerializerBaseContext, node: TplSlot) {
   const serializedFallbackArray = serializeTplSlotArgsAsArray(
     ctx,
     node.param,
-    fallback
+    fallback,
   );
   const serializedFallback = asOneNode(serializedFallbackArray);
   const serializedSlot = `renderPlasmicSlot({
@@ -2403,7 +2421,7 @@ function serializeTplSlot(ctx: SerializerBaseContext, node: TplSlot) {
  */
 function serializeTplNodesAsArray(
   ctx: SerializerBaseContext,
-  nodes: TplNode[]
+  nodes: ReadonlyArray<TplNode>,
 ) {
   return nodes.map((child) => ctx.serializeTplNode(ctx, child));
 }
@@ -2413,7 +2431,7 @@ function serializeNodeComponents(ctx: SerializerBaseContext) {
   const rootName = nodeNamer(component.tplTree);
   const descendantNodes = getNamedDescendantNodes(
     ctx.nodeNamer,
-    component.tplTree
+    component.tplTree,
   ).filter((t) => t !== component.tplTree);
   const vtype = makeVariantsArgTypeName(component);
   const atype = makeArgsTypeName(component);
@@ -2423,7 +2441,7 @@ function serializeNodeComponents(ctx: SerializerBaseContext) {
   function serializeMakeNodeComponent(node: TplTag | TplComponent) {
     const nodeName = ensure(
       nodeNamer(node),
-      "Unexpected nodeNamer nullish return for " + node.uuid
+      "Unexpected nodeNamer nullish return for " + node.uuid,
     );
     let makeNode = `makeNodeComponent(${jsLiteral(nodeName)})`;
 
@@ -2474,7 +2492,7 @@ function serializeNodeComponents(ctx: SerializerBaseContext) {
           internalVariantPropNames: ${makeVariantPropsName(component)},
         }), [props, nodeName]);
         return ${makeRenderFuncName(
-          component
+          component,
         )}({ variants, args, overrides, forNode: nodeName });
       };
       if (nodeName === ${jsLiteral(rootName)}) {
@@ -2502,9 +2520,9 @@ function serializeNodeComponents(ctx: SerializerBaseContext) {
                     `${ensureValidFunctionPropName(
                       ensure(
                         nodeNamer(node),
-                        "Unexpected nodeNamer nullish return for " + node.uuid
-                      )
-                    )}: ${serializeMakeNodeComponent(node)},`
+                        "Unexpected nodeNamer nullish return for " + node.uuid,
+                      ),
+                    )}: ${serializeMakeNodeComponent(node)},`,
                 )
                 .join("\n")
         }
@@ -2530,7 +2548,7 @@ function serializeNodeComponents(ctx: SerializerBaseContext) {
             : `
           // Key-value metadata
           metadata: {${Object.entries(component.metadata).map(
-            ([key, value]) => `${key}: ${jsLiteral(value)}`
+            ([key, value]) => `${key}: ${jsLiteral(value)}`,
           )}
           },`
         }
@@ -2550,13 +2568,13 @@ export function getNamedDescendantNodes(nodeNamer: NodeNamer, node: TplNode) {
 function serializeOverridesType(ctx: SerializerBaseContext) {
   const { component } = ctx;
   return `export type ${makeOverridesTypeName(
-    component
+    component,
   )} = ${serializeOverridesTypeForNode(ctx, component.tplTree)};`;
 }
 
 function serializeOverridesTypeForNode(
   ctx: SerializerBaseContext,
-  node: TplNode
+  node: TplNode,
 ) {
   const descendantNodes = getNamedDescendantNodes(ctx.nodeNamer, node);
   const overrideTypes = serializeOverridesTypes(ctx, descendantNodes);
@@ -2567,12 +2585,12 @@ function serializeOverridesTypeForNode(
 
 function serializeOverridesTypes(
   ctx: SerializerBaseContext,
-  descendantNodes: (TplTag | TplComponent)[]
+  descendantNodes: (TplTag | TplComponent)[],
 ) {
   const makeNodeOverride = (node: TplTag | TplComponent) => {
     const name = ensure(
       ctx.nodeNamer(node),
-      "Unexpected nodeNamer nullish return for " + node.uuid
+      "Unexpected nodeNamer nullish return for " + node.uuid,
     );
     let val = `Flex__<${serializeDefaultElementType(ctx, node)}>`;
 
@@ -2589,7 +2607,7 @@ function serializeOverridesTypes(
 
   // For compability, we should keep addressing previous default names
   const serializedOverridesTypes = descendantNodes.map((node) =>
-    makeNodeOverride(node)
+    makeNodeOverride(node),
   );
   descendantNodes
     .filter(
@@ -2597,8 +2615,8 @@ function serializeOverridesTypes(
         !node.name &&
         ensure(
           ctx.nodeNamer(node),
-          "Unexpected nodeNamer nullish return for " + node.uuid
-        ) in nodeNameBackwardsCompatibility
+          "Unexpected nodeNamer nullish return for " + node.uuid,
+        ) in nodeNameBackwardsCompatibility,
     )
     .forEach((node) => {
       serializedOverridesTypes.push(
@@ -2606,10 +2624,10 @@ function serializeOverridesTypes(
           nodeNameBackwardsCompatibility[
             ensure(
               ctx.nodeNamer(node),
-              "Unexpected nodeNamer nullish return for " + node.uuid
+              "Unexpected nodeNamer nullish return for " + node.uuid,
             )
-          ]
-        ).map((prevNodeName) => tuple(prevNodeName, makeNodeOverride(node)[1]))
+          ],
+        ).map((prevNodeName) => tuple(prevNodeName, makeNodeOverride(node)[1])),
       );
     });
   return serializedOverridesTypes;
@@ -2617,10 +2635,10 @@ function serializeOverridesTypes(
 
 function serializeDefaultElementType(
   ctx: SerializerBaseContext,
-  node: TplTag | TplComponent
+  node: TplTag | TplComponent,
 ) {
   if (isTplTag(node)) {
-    if (shouldUsePlasmicImg(node, ctx.projectFlags)) {
+    if (node.tag === "img") {
       return `typeof PlasmicImg__`;
     } else {
       return jsString(node.tag);
@@ -2646,7 +2664,7 @@ function shouldIncludeClassName(root: TplNode) {
  */
 export function serializeDefaultExternalProps(
   ctx: SerializerBaseContext,
-  opts?: { typeName?: string }
+  opts?: { typeName?: string },
 ) {
   const { component } = ctx;
   const plugin = getPlumeCodegenPlugin(component);
@@ -2674,8 +2692,7 @@ export function serializeDefaultExternalProps(
             `"${paramToVarName(ctx.component, param)}"?: ${serializeParamType(
               component,
               param,
-              ctx.projectFlags
-            )}`
+            )}`,
         )
         // should only include className to Plasmic component, if it's root supports className
         .join(";\n")}
@@ -2689,7 +2706,7 @@ function serializePageAwareSkeletonWrapperTs(
   componentName: string,
   nodeComponentName: string,
   plasmicComponentName: string,
-  componentSubstitutionApi: string
+  componentSubstitutionApi: string,
 ) {
   const component = ctx.component;
 
@@ -2702,7 +2719,8 @@ function serializePageAwareSkeletonWrapperTs(
           return split.slices.some((slice) => {
             return slice.contents.some(
               (content) =>
-                isKnownGlobalVariantSplitContent(content) && content.group === g
+                isKnownGlobalVariantSplitContent(content) &&
+                content.group === g,
             );
           });
         })
@@ -2730,7 +2748,7 @@ function serializePageAwareSkeletonWrapperTs(
     (ctx.hasServerQueries || ctx.usesComponentLevelQueries)
       ? serializePagesRouterGetStaticProps(
           nodeComponentName,
-          component.pageMeta?.path ?? ""
+          component.pageMeta?.path ?? "",
         )
       : undefined;
 
@@ -2739,7 +2757,7 @@ function serializePageAwareSkeletonWrapperTs(
       ? serializePagesRouterGetStaticPaths()
       : undefined;
 
-  const serverQueryComponentParams = ctx.hasServerQueries
+  const serverQueryComponentParams = ctx.serverQueryTree
     ? "params={params} searchParams={searchParams} "
     : "";
   let content = ctx.useRSC
@@ -2782,7 +2800,7 @@ function serializePageAwareSkeletonWrapperTs(
       </PageParamsProvider__>`;
       plasmicModuleImports.push(
         "makeAppRouterPageCtx",
-        "generateDynamicMetadata"
+        "generateDynamicMetadata",
       );
       if (ctx.hasServerQueries) {
         plasmicModuleImports.push("serverQueryTree");
@@ -2887,12 +2905,12 @@ function serializePageAwareSkeletonWrapperTs(
         ? `// Next.js Custom App component
            // (https://nextjs.org/docs/advanced-features/custom-app).`
         : opts.platform === "gatsby"
-        ? `// Gatsby "wrapRootElement" function
+          ? `// Gatsby "wrapRootElement" function
            // (https://www.gatsbyjs.com/docs/reference/config-files/gatsby-ssr#wrapRootElement).`
-        : opts.platform === "tanstack"
-        ? `// TanStack Router __root Route
+          : opts.platform === "tanstack"
+            ? `// TanStack Router __root Route
            // (https://tanstack.com/router/latest/docs/framework/react/guide/tanstack-start#the-root-of-your-application).`
-        : `// a component that wraps all page components of your application.`
+            : `// a component that wraps all page components of your application.`
     }`;
   }
 
@@ -2904,7 +2922,7 @@ function serializePageAwareSkeletonWrapperTs(
         : plasmicComponentName
     }`,
     component.uuid,
-    ctx.useRSC ? "rscServer" : "render"
+    ctx.useRSC ? "rscServer" : "render",
   );
 
   return `
@@ -2913,8 +2931,8 @@ function serializePageAwareSkeletonWrapperTs(
     // plasmic-unformatted
     import * as React from "react";
     import { ${getHostNamedImportsForSkeleton()} } from "${getHostPackageName(
-    opts
-  )}";
+      opts,
+    )}";
     ${globalContextsImport}
     ${
       ctx.projectConfig.hasStyleTokenOverrides &&
@@ -2923,7 +2941,7 @@ function serializePageAwareSkeletonWrapperTs(
             ctx.projectConfig.styleTokensProviderBundle,
             {
               styleTokensProvider: true,
-            }
+            },
           )
         : ""
     }
@@ -2935,11 +2953,11 @@ function serializePageAwareSkeletonWrapperTs(
           ? getAppRouterSkeletonImports(ctx)
           : getPageRouterSkeletonImports(ctx, isDynamicRoute)
         : isPageComponent(component) && opts.platform === "gatsby"
-        ? `import type { PageProps } from "gatsby";
+          ? `import type { PageProps } from "gatsby";
         export { Head };`
-        : isPageComponent(component) && opts.platform === "tanstack"
-        ? getTanStackSkeletonImports(ctx)
-        : ""
+          : isPageComponent(component) && opts.platform === "tanstack"
+            ? getTanStackSkeletonImports(ctx)
+            : ""
     }
 
     ${componentSubstitutionApi}
@@ -2978,7 +2996,7 @@ function serializePageAwareSkeletonWrapperTs(
  */
 function serializeSkeletonCodeComponentStub(
   ctx: SerializerBaseContext,
-  opts: ExportOpts
+  opts: ExportOpts,
 ) {
   const { component } = ctx;
   const componentName = getExportedComponentName(component);
@@ -2993,7 +3011,7 @@ function serializeSkeletonCodeComponentStub(
         component.uuid
       }"] && !__hasWarnedMissingCodeComponent) {
         console.warn("Warning: Code component ${getComponentDisplayName(
-          component
+          component,
         )} is not registered. Make sure to call \`PLASMIC.registerComponent\` for all used code components in your page.");
         __hasWarnedMissingCodeComponent = true;
       }
@@ -3006,10 +3024,10 @@ function serializeSkeletonCodeComponentStub(
     import * as React from "react";
 
     const ${componentName} = ${
-    isContextCodeComponent(component)
-      ? `(props) => <React.Fragment>{props.children}</React.Fragment>;`
-      : `() => <React.Fragment />;`
-  }
+      isContextCodeComponent(component)
+        ? `(props) => <React.Fragment>{props.children}</React.Fragment>;`
+        : `() => <React.Fragment />;`
+    }
 
     ${componentSubstitutionApi}
 
@@ -3021,7 +3039,7 @@ function serializeSkeletonCodeComponentStub(
 
 function serializeSkeletonWrapperTs(
   ctx: SerializerBaseContext,
-  opts: ExportOpts
+  opts: ExportOpts,
 ) {
   // TODO: change loader/ entrypoint to always be skeleton file
   // if (pages && loader) { special case the skeleton file to generate StyleTokensProvider }
@@ -3051,7 +3069,7 @@ function serializeSkeletonWrapperTs(
 
   const codeComponentHelperRegistry = serializeCodeComponentHelperRegistry(
     ctx,
-    opts
+    opts,
   );
 
   if (isPageComponent(component) && isPageAwarePlatform(opts.platform)) {
@@ -3061,7 +3079,7 @@ function serializeSkeletonWrapperTs(
       componentName,
       nodeComponentName,
       plasmicComponentName,
-      componentSubstitutionApi
+      componentSubstitutionApi,
     );
   }
 
@@ -3091,8 +3109,8 @@ function serializeSkeletonWrapperTs(
     // This file is owned by you, feel free to edit as you see fit.
     import * as React from "react";
     import {${nodeComponentName}, ${genPropsName}} from "${
-    opts.relPathFromImplToManagedDir
-  }/${plasmicComponentName}";  // plasmic-import: ${component.uuid}/render
+      opts.relPathFromImplToManagedDir
+    }/${plasmicComponentName}";  // plasmic-import: ${component.uuid}/render
     ${
       rootTag
         ? `import {HTMLElementRefOf} from "${getReactWebPackageName(opts)}";`
@@ -3123,12 +3141,12 @@ function serializeSkeletonWrapperTs(
       rootTag
         ? `
       function ${componentName}_(props: ${propsName}, ref: HTMLElementRefOf<${jsLiteral(
-            rootTag
-          )}>) {
+        rootTag,
+      )}>) {
         ${bodyComment}
         return <${nodeComponentName} ${nodeNamer(
-            component.tplTree
-          )}={{ref}} {...props} />;
+          component.tplTree,
+        )}={{ref}} {...props} />;
       }
 
       const ${componentName} = React.forwardRef(${componentName}_);
@@ -3148,7 +3166,7 @@ function serializeSkeletonWrapperTs(
 
 function serializeCodeComponentHelperRegistry(
   ctx: SerializerBaseContext,
-  opts: ExportOpts
+  opts: ExportOpts,
 ) {
   return opts.useCodeComponentHelpersRegistry &&
     isCodeComponentWithHelpers(ctx.component)
@@ -3161,14 +3179,11 @@ function serializeCodeComponentHelperRegistry(
 }
 
 function makeCodegenRuleNamer(ctx: SerializerBaseContext) {
-  const { component, nodeNamer } = ctx;
+  const { component } = ctx;
   const classNamer = (tpl: TplNode, vs: VariantSetting) =>
-    makeCssClassName(component, tpl, vs, nodeNamer, {
-      targetEnv: ctx.exportOpts.targetEnv,
-      useSimpleClassname: ctx.exportOpts.stylesOpts.scheme === "css-modules",
-    });
+    getCssClassName(ctx, tpl, vs);
   return makePseudoElementAwareRuleNamer(
-    makePseudoClassAwareRuleNamer(component, makeBaseRuleNamer(classNamer))
+    makePseudoClassAwareRuleNamer(component, makeBaseRuleNamer(classNamer)),
   );
 }
 
@@ -3180,7 +3195,7 @@ export function serializeCssRules(ctx: SerializerBaseContext) {
   for (const node of ctx.componentGenHelper.flattenComponent(component)) {
     if (isTplTag(node) || isTplComponent(node) || isStyledTplSlot(node)) {
       const orderedVsettingsToGen = sortedVSettings(ctx, node).filter((vs) =>
-        shouldGenVariantSetting(ctx, vs)
+        shouldGenVariantSetting(ctx, vs),
       );
       for (const vs of orderedVsettingsToGen) {
         if (isActiveVariantSetting(site, vs)) {
@@ -3193,7 +3208,7 @@ export function serializeCssRules(ctx: SerializerBaseContext) {
               targetEnv: ctx.exportOpts.targetEnv,
               useCssModules: ctx.exportOpts.stylesOpts.scheme === "css-modules",
               whitespaceNormal: !!ctx.exportOpts.whitespaceNormal,
-            }
+            },
           );
           buffer.push(...tryAugmentRulesWithScreenVariant(rules, vs));
         }
@@ -3206,7 +3221,7 @@ export function serializeCssRules(ctx: SerializerBaseContext) {
 export function serializeDescendantsLookup(ctx: SerializerBaseContext) {
   const namedNodes = getNamedDescendantNodes(
     ctx.nodeNamer,
-    ctx.component.tplTree
+    ctx.component.tplTree,
   );
   const nodeNamer = ctx.nodeNamer;
 
@@ -3217,7 +3232,7 @@ export function serializeDescendantsLookup(ctx: SerializerBaseContext) {
       jsLiteral(nodeName),
       ...(nodeName && !tpl.name && nodeName in nodeNameBackwardsCompatibility
         ? ensureArray(nodeNameBackwardsCompatibility[nodeName]).map(
-            (prevNodeName) => jsLiteral(prevNodeName)
+            (prevNodeName) => jsLiteral(prevNodeName),
           )
         : []),
     ].join(", ");
@@ -3236,7 +3251,7 @@ export function serializeDescendantsLookup(ctx: SerializerBaseContext) {
         (node) =>
           `${nodeNamer(node)}: [${getNamedDescendantNodes(ctx.nodeNamer, node)
             .map((x) => getDescendantNodeName(x))
-            .join(", ")}],`
+            .join(", ")}],`,
       )
       .join("\n")}
   }`;
@@ -3252,7 +3267,7 @@ export function serializeDescendantsLookup(ctx: SerializerBaseContext) {
       ${namedNodes
         .map(
           (node) =>
-            `${nodeNamer(node)}: ${serializeDefaultElementType(ctx, node)}`
+            `${nodeNamer(node)}: ${serializeDefaultElementType(ctx, node)}`,
         )
         .join(";\n")}
     };
@@ -3262,7 +3277,7 @@ export function serializeDescendantsLookup(ctx: SerializerBaseContext) {
 function conditionalTagAttrs(
   ctx: SerializerBaseContext,
   node: TplTag,
-  orderedVsettings: VariantSetting[]
+  orderedVsettings: VariantSetting[],
 ) {
   const attr2variant: Record<string, [Expr, VariantCombo][]> = {};
   for (const vs of orderedVsettings) {
@@ -3270,17 +3285,27 @@ function conditionalTagAttrs(
       withDefault(attr2variant, key, []).push([val, vs.variants]);
     }
   }
+  const assetAlts =
+    node.tag === "img" ? getImageAssetAlts(orderedVsettings) : undefined;
+  if (assetAlts) {
+    // Alts set by the user come last, so they win over a default whenever both apply.
+    attr2variant["alt"] = [
+      ...[...assetAlts].map(([vs, alt]) => tuple(codeLit(alt), vs.variants)),
+      ...(attr2variant["alt"] ?? []),
+    ];
+  }
+
   return conditionalProps(ctx, attr2variant, node, {
     forCodeComponent: false,
     localizableProps: Object.keys(attr2variant).filter((attr) =>
-      LOCALIZABLE_HTML_ATTRS.includes(attr)
+      LOCALIZABLE_HTML_ATTRS.includes(attr),
     ),
   });
 }
 
 function conditionalComponentArgs(
   ctx: SerializerBaseContext,
-  node: TplComponent
+  node: TplComponent,
 ) {
   const component = node.component;
   const param2variant: Record<string, [Expr, VariantCombo][]> = {};
@@ -3290,7 +3315,7 @@ function conditionalComponentArgs(
     ...getVariantParams(component),
   ].filter(
     (p) =>
-      ctx.exportOpts.forceAllProps || p.exportType === ParamExportType.External
+      ctx.exportOpts.forceAllProps || p.exportType === ParamExportType.External,
   );
   const passedToCodeComponent = isCodeComponent(component);
   const variantArgNames = new Set<string>();
@@ -3325,9 +3350,13 @@ function conditionalComponentArgs(
           !arg.param.type.noDeref
         ) {
           const token = arg.expr.token;
+          const siteHelper = ctx.componentGenHelper.siteHelper;
           const conditionals = buildConditionalDerefTokenValueArg(
             ctx.site,
-            toFinalToken(token, ctx.site)
+            siteHelper.allStyleTokensAndOverridesDict()[token.uuid] ??
+              toFinalToken(token, ctx.site),
+            siteHelper.allStyleTokensAndOverridesDict(),
+            siteHelper.makeTokenValueResolver(),
           );
           entry.push([
             toCode(
@@ -3337,8 +3366,8 @@ function conditionalComponentArgs(
                   combo,
                 ]),
                 ctx.variantComboChecker,
-                "undefined"
-              ).value
+                "undefined",
+              ).value,
             ),
             vs.variants,
           ]);
@@ -3361,7 +3390,7 @@ function conditionalComponentArgs(
         } else if (r.variants.length > 0) {
           assert(
             r.variants.length === 1,
-            `Unexpected ${r.variants.length} variants passed to non-multi variant group ${r.vg.param.variable.name}`
+            `Unexpected ${r.variants.length} variants passed to non-multi variant group ${r.vg.param.variable.name}`,
           );
           if (isStandaloneVariantGroup(r.vg)) {
             entry.push([codeLit(true), vs.variants]);
@@ -3389,7 +3418,7 @@ function conditionalComponentArgs(
         const className = makeStyleScopeClassName(
           node,
           makeCodegenRuleNamer(ctx),
-          p.type.scopeName
+          p.type.scopeName,
         );
         param2variant[varName] = [
           [
@@ -3400,17 +3429,22 @@ function conditionalComponentArgs(
       } else if (isKnownDefaultStylesClassNamePropType(p.type)) {
         const rootExprs = serializeComponentRootResetClasses(
           ctx,
-          p.type.includeTagStyles
+          p.type.includeTagStyles,
         );
         const className = serializeClassNamesCall(
           rootExprs.unconditionalClassExprs,
-          rootExprs.conditionalClassExprs
+          rootExprs.conditionalClassExprs,
         );
         param2variant[varName] = [
           [toCode(className), [getBaseVariant(component)]],
         ];
       } else if (isKnownDefaultStylesPropType(p.type)) {
-        param2variant[varName] = buildConditionalDefaultStylesPropArg(ctx.site);
+        const siteHelper = ctx.componentGenHelper.siteHelper;
+        param2variant[varName] = buildConditionalDefaultStylesPropArg(
+          ctx.site,
+          siteHelper.allStyleTokensAndOverridesDict(),
+          siteHelper.makeTokenRefResolver(),
+        );
       }
     });
   }
@@ -3430,7 +3464,7 @@ function conditionalStyleProp(
   node: TplNode,
   orderedVsettings: VariantSetting[],
   prop: string,
-  transform?: (val?: string) => string | undefined
+  transform?: (val?: string) => string | undefined,
 ) {
   const exprCombos: [Expr, VariantCombo][] = withoutNils(
     orderedVsettings.map((vs) => {
@@ -3448,7 +3482,7 @@ function conditionalStyleProp(
       } else {
         return undefined;
       }
-    })
+    }),
   );
 
   return conditionalValue(ctx, prop, exprCombos, node, {
@@ -3463,7 +3497,7 @@ function conditionalProps(
   opts: {
     forCodeComponent: boolean;
     localizableProps: string[];
-  }
+  },
 ) {
   return L.mapValues(
     prop2ExprVariant,
@@ -3471,7 +3505,7 @@ function conditionalProps(
       return conditionalValue(ctx, prop, vals, node, {
         localizable: opts.localizableProps.includes(prop),
       });
-    }
+    },
   );
 }
 
@@ -3482,7 +3516,7 @@ function conditionalValue(
   node: TplNode,
   opts: {
     localizable: boolean;
-  }
+  },
 ) {
   const serializeExpr = (expr: Expr, combo: VariantCombo) => {
     // If this expr is referencing a component param, then look up the arg value
@@ -3550,14 +3584,14 @@ function conditionalValue(
     const conditionalClassExprs = serializedExprCombos.map(([sexpr, combo]) =>
       tuple(
         useCssModules ? `[${sexpr}]` : sexpr,
-        ctx.variantComboChecker(combo)
-      )
+        ctx.variantComboChecker(combo),
+      ),
     );
     return serializeClassNamesCall([], conditionalClassExprs);
   }
   return joinVariantVals(
     serializedExprCombos,
     ctx.variantComboChecker,
-    "undefined"
+    "undefined",
   ).value;
 }

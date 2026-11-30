@@ -3,26 +3,40 @@ import {
   StyleTokenType,
   StyleTokenValue,
   extractAllReferencedTokenIds,
+  isTokenRef,
   resolveToken,
   tryParseTokenRef,
 } from "@/wab/commons/StyleToken";
 import { DeepReadonly } from "@/wab/commons/types";
 import { readonlyRSH } from "@/wab/shared/RuleSetHelpers";
 import { VariantedStylesHelper } from "@/wab/shared/VariantedStylesHelper";
+import type { VariantCombo } from "@/wab/shared/Variants";
 import { flattenComponent } from "@/wab/shared/cached-selectors";
-import { ensure, withoutNils, xAddAll } from "@/wab/shared/common";
+import {
+  arrayEqIgnoreOrder,
+  ensure,
+  withoutNils,
+  xAddAll,
+} from "@/wab/shared/common";
 import {
   DependencyWalkScope,
   walkDependencyTree,
 } from "@/wab/shared/core/project-deps";
+import { allGlobalVariants } from "@/wab/shared/core/sites";
 import { expandRuleSets } from "@/wab/shared/core/styles";
 import {
   FinalToken,
+<<<<<<< HEAD
   setMembership,
   toFinalToken,
+=======
+  MutableToken,
+  OverrideableToken,
+  mkToFinalToken,
+>>>>>>> upstream/master
 } from "@/wab/shared/core/tokens";
 import { isTplVariantable } from "@/wab/shared/core/tpls";
-import { maybeComputedFn } from "@/wab/shared/mobx-util";
+import { maybeComputedFn, siteSelector } from "@/wab/shared/mobx-util";
 import {
   Component,
   RuleSet,
@@ -31,80 +45,109 @@ import {
   TplNode,
 } from "@/wab/shared/model/classes";
 import keyBy from "lodash/keyBy";
+import memoize from "lodash/memoize";
+import { computedFn } from "mobx-utils";
+import { Result, err, ok } from "neverthrow";
 
 /** Token resolver that returns the value and token. */
 export type TokenResolver = (
   token: FinalToken<StyleToken>,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ) => ResolvedToken;
-export const makeTokenResolver = maybeComputedFn(
-  function makeTokenValueResolver(site: Site): TokenResolver {
-    const allTokens = siteFinalStyleTokensAllDeps(site);
-    const map: Map<StyleToken, Map<string, ResolvedToken>> = new Map();
+export function makeTokenResolverForTokens(
+  site: Site,
+  allTokens: ReadonlyArray<FinalToken<StyleToken>>,
+): TokenResolver {
+  const map: Map<StyleToken, Map<string, ResolvedToken>> = new Map();
 
-    allTokens.forEach((token) => {
-      const tokenMap: Map<string, ResolvedToken> = new Map();
-      tokenMap.set(
-        new VariantedStylesHelper().key(),
-        resolveToken(allTokens, token)
-      );
-      token.variantedValues?.forEach((v) => {
-        const vsh = new VariantedStylesHelper(site, v.variants);
-        tokenMap.set(vsh.key(), resolveToken(allTokens, token, vsh));
-      });
-      map.set(token.base, tokenMap);
+  allTokens.forEach((token) => {
+    const tokenMap: Map<string, ResolvedToken> = new Map();
+    tokenMap.set(
+      new VariantedStylesHelper().key(),
+      resolveToken(allTokens, token),
+    );
+    token.variantedValues?.forEach((v) => {
+      const vsh = new VariantedStylesHelper(site, v.variants);
+      tokenMap.set(vsh.key(), resolveToken(allTokens, token, vsh));
     });
+    map.set(token.base, tokenMap);
+  });
 
-    return (
-      token: FinalToken<StyleToken>,
-      maybeVsh?: VariantedStylesHelper
-    ): ResolvedToken => {
-      const vsh = maybeVsh ?? new VariantedStylesHelper(site);
-      const tokenMap = ensure(
-        map.get(token.base),
-        () => `Missing token ${token.name} (${token.uuid})`
-      );
-      if (!tokenMap.has(vsh.key())) {
-        tokenMap.set(vsh.key(), resolveToken(allTokens, token, vsh));
-      }
-      return ensure(tokenMap.get(vsh.key()), () => `Missing vsh ${vsh.key()}`);
-    };
-  }
-);
+  return (
+    token: FinalToken<StyleToken>,
+    maybeVsh?: VariantedStylesHelper,
+  ): ResolvedToken => {
+    const vsh = maybeVsh ?? new VariantedStylesHelper(site);
+    const tokenMap = ensure(
+      map.get(token.base),
+      () => `Missing token ${token.name} (${token.uuid})`,
+    );
+    if (!tokenMap.has(vsh.key())) {
+      tokenMap.set(vsh.key(), resolveToken(allTokens, token, vsh));
+    }
+    return ensure(tokenMap.get(vsh.key()), () => `Missing vsh ${vsh.key()}`);
+  };
+}
+
+export const makeTokenResolver = maybeComputedFn(function makeTokenResolver(
+  site: Site,
+): TokenResolver {
+  return makeTokenResolverForTokens(site, siteFinalStyleTokensAllDeps(site));
+});
 
 /** Token resolver that returns the value only. */
 export type TokenValueResolver = (
   token: FinalToken<StyleToken>,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ) => StyleTokenValue;
-export const makeTokenValueResolver = (site: Site): TokenValueResolver => {
-  const tokenResolver = makeTokenResolver(site);
+function makeTokenValueResolverFromResolver(
+  tokenResolver: TokenResolver,
+): TokenValueResolver {
   return (
     token: FinalToken<StyleToken>,
-    maybeVsh?: VariantedStylesHelper
-  ): StyleTokenValue => {
-    return tokenResolver(token, maybeVsh).value;
-  };
+    maybeVsh?: VariantedStylesHelper,
+  ): StyleTokenValue => tokenResolver(token, maybeVsh).value;
+}
+
+export const makeTokenValueResolver = (site: Site): TokenValueResolver => {
+  return makeTokenValueResolverFromResolver(makeTokenResolver(site));
 };
+
+export function makeTokenValueResolverForTokens(
+  site: Site,
+  allTokens: ReadonlyArray<FinalToken<StyleToken>>,
+): TokenValueResolver {
+  return makeTokenValueResolverFromResolver(
+    makeTokenResolverForTokens(site, allTokens),
+  );
+}
 
 /** Token resolver that takes a string token reference and returns the resolved value. */
 export type TokenRefResolver = (
   maybeRef: string,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ) => StyleTokenValue | undefined;
+
+export function makeTokenRefResolverForTokens(
+  site: Site,
+  allTokens: ReadonlyArray<FinalToken<StyleToken>>,
+  allTokensDict: Readonly<{ [uuid: string]: FinalToken<StyleToken> }> = keyBy(
+    allTokens,
+    (token) => token.uuid,
+  ),
+): TokenRefResolver {
+  const tokenResolver = makeTokenValueResolverForTokens(site, allTokens);
+  return (maybeRef: string, vsh?: VariantedStylesHelper) => {
+    const maybeToken = tryParseTokenRef(maybeRef, allTokensDict);
+    return maybeToken ? tokenResolver(maybeToken, vsh) : undefined;
+  };
+}
 
 export const makeTokenRefResolver = maybeComputedFn(
   function makeTokenRefResolver(site: Site): TokenRefResolver {
-    const tokenResolver = makeTokenValueResolver(site);
-    const allTokens = siteFinalStyleTokensAllDepsDict(site);
-    return (maybeRef: string, vsh?: VariantedStylesHelper) => {
-      const maybeToken = tryParseTokenRef(maybeRef, allTokens);
-      if (maybeToken) {
-        return tokenResolver(maybeToken, vsh);
-      }
-      return undefined;
-    };
-  }
+    const allTokens = siteFinalStyleTokensAllDeps(site);
+    return makeTokenRefResolverForTokens(site, allTokens);
+  },
 );
 
 /**
@@ -112,15 +155,15 @@ export const makeTokenRefResolver = maybeComputedFn(
  */
 function styleTokens(
   site: Site,
-  opts: { includeDeps?: DependencyWalkScope } = {}
+  opts: { includeDeps?: DependencyWalkScope } = {},
 ) {
   const allTokens = [...site.styleTokens];
 
   if (opts.includeDeps) {
     allTokens.push(
       ...walkDependencyTree(site, opts.includeDeps).flatMap(
-        (d) => d.site.styleTokens
-      )
+        (d) => d.site.styleTokens,
+      ),
     );
   }
 
@@ -128,22 +171,22 @@ function styleTokens(
 }
 
 export const siteStyleTokens = maybeComputedFn(
-  (site: Site): ReadonlyArray<StyleToken> => styleTokens(site)
+  (site: Site): ReadonlyArray<StyleToken> => styleTokens(site),
 );
 
-export const siteStyleTokensDirectDeps = maybeComputedFn(
+export const siteStyleTokensDirectDeps = computedFn(
   (site: Site): ReadonlyArray<StyleToken> =>
-    styleTokens(site, { includeDeps: "direct" })
+    styleTokens(site, { includeDeps: "direct" }),
 );
 
 export const siteStyleTokensAllDeps = maybeComputedFn(
   (site: Site): ReadonlyArray<StyleToken> =>
-    styleTokens(site, { includeDeps: "all" })
+    styleTokens(site, { includeDeps: "all" }),
 );
 
 export const siteStyleTokensAllDepsDict = maybeComputedFn(
   (site: Site): Readonly<{ [uuid: string]: StyleToken }> =>
-    keyBy(siteStyleTokensAllDeps(site), (t) => t.uuid)
+    keyBy(siteStyleTokensAllDeps(site), (t) => t.uuid),
 );
 
 function toFinalStyleTokens(
@@ -156,27 +199,39 @@ function toFinalStyleTokens(
 
 export const siteFinalStyleTokens = maybeComputedFn(
   (site: Site): ReadonlyArray<FinalToken<StyleToken>> =>
+<<<<<<< HEAD
     toFinalStyleTokens(siteStyleTokens(site), site)
+=======
+    siteStyleTokens(site).map(mkToFinalToken(site)),
+>>>>>>> upstream/master
 );
 
 export const siteFinalStyleTokensDirectDeps = maybeComputedFn(
   (site: Site): ReadonlyArray<FinalToken<StyleToken>> =>
+<<<<<<< HEAD
     toFinalStyleTokens(siteStyleTokensDirectDeps(site), site)
+=======
+    siteStyleTokensDirectDeps(site).map(mkToFinalToken(site)),
+>>>>>>> upstream/master
 );
 
 export const siteFinalStyleTokensAllDeps = maybeComputedFn(
   (site: Site): ReadonlyArray<FinalToken<StyleToken>> =>
+<<<<<<< HEAD
     toFinalStyleTokens(siteStyleTokensAllDeps(site), site)
+=======
+    siteStyleTokensAllDeps(site).map(mkToFinalToken(site)),
+>>>>>>> upstream/master
 );
 
 export const siteFinalStyleTokensAllDepsDict = maybeComputedFn(
   (site: Site): Readonly<{ [uuid: string]: FinalToken<StyleToken> }> =>
-    keyBy(siteFinalStyleTokensAllDeps(site), (t) => t.uuid)
+    keyBy(siteFinalStyleTokensAllDeps(site), (t) => t.uuid),
 );
 
 function cachedSiteFinalStyleTokens(
   site: Site,
-  opts: { includeDeps?: DependencyWalkScope }
+  opts: { includeDeps?: DependencyWalkScope },
 ) {
   if (opts.includeDeps === "all") {
     return siteFinalStyleTokensAllDeps(site);
@@ -190,18 +245,190 @@ function cachedSiteFinalStyleTokens(
 export function siteFinalStyleTokensOfType(
   site: Site,
   tokenType: StyleTokenType,
-  opts: { includeDeps?: DependencyWalkScope } = {}
+  opts: { includeDeps?: DependencyWalkScope } = {},
 ): ReadonlyArray<FinalToken<StyleToken>> {
   return cachedSiteFinalStyleTokens(site, opts).filter(
-    (t) => t.type === tokenType
+    (t) => t.type === tokenType,
   );
 }
 
 export function siteFinalColorTokens(
   site: Site,
-  opts: { includeDeps?: DependencyWalkScope } = {}
+  opts: { includeDeps?: DependencyWalkScope } = {},
 ): ReadonlyArray<FinalToken<StyleToken>> {
   return siteFinalStyleTokensOfType(site, "Color", opts);
+}
+
+export type StyleTokenValueError =
+  | { type: "invalid"; message: string }
+  | { type: "cycle"; message: string; cycle: string[] };
+
+export function validateStyleTokenValue(
+  site: Site,
+  type: StyleTokenType,
+  value: string,
+): Result<void, StyleTokenValueError> {
+  // The value is emitted verbatim as `--token-x: <value>;`.
+  if (/[;{}]/.test(value)) {
+    return err({
+      type: "invalid",
+      message: `Value "${value}" must be a single CSS value.`,
+    });
+  }
+  const refs = extractAllReferencedTokenIds(value);
+  if (refs.length || isTokenRef(value)) {
+    const tokens = keyBy(siteStyleTokensDirectDeps(site), (t) => t.uuid);
+    const missingRef = refs.some((id) => !Object.hasOwn(tokens, id));
+    if (missingRef || (isTokenRef(value) && tokens[refs[0]]?.type !== type)) {
+      return err({
+        type: "invalid",
+        message: `Value "${value}" does not reference an existing ${type} token.`,
+      });
+    }
+  }
+  return ok(undefined);
+}
+
+function validateTokenAlias(
+  site: Site,
+  token: FinalToken<StyleToken>,
+  value: string,
+  variants: VariantCombo,
+  active?: VariantedStylesHelper,
+): Result<void, StyleTokenValueError> {
+  if (!value.includes("--token-")) {
+    return ok(undefined);
+  }
+  const tokens = siteFinalStyleTokensAllDepsDict(site);
+  const contexts = [new VariantedStylesHelper(site, variants)];
+  if (active) {
+    contexts.push(active);
+  }
+  // A base alias is also used in each variant where this token inherits its value.
+  if (!variants.length) {
+    for (const variant of allGlobalVariants(site, {
+      includeDeps: "direct",
+    })) {
+      contexts.push(new VariantedStylesHelper(site, [variant]));
+    }
+  }
+  for (const context of contexts) {
+    if (
+      !variants.length &&
+      context.getVariantedValueWithHighestPriority(token)
+    ) {
+      continue;
+    }
+    const cycle = maybeTokenRefCycle(token, value, tokens, context);
+    if (cycle) {
+      return err({
+        type: "cycle",
+        message: `Value "${value}" would create a cyclic token reference: ${cycle.join(" -> ")}.`,
+        cycle,
+      });
+    }
+  }
+  return ok(undefined);
+}
+
+/** Check the alias that will take effect when an override is removed. */
+export function removeStyleTokenOverride(
+  site: Site,
+  token: MutableToken<StyleToken> | OverrideableToken<StyleToken>,
+  variants: VariantCombo,
+): Result<void, StyleTokenValueError> {
+  if (!variants.length) {
+    if (
+      !(token instanceof OverrideableToken) ||
+      token.override?.value == null
+    ) {
+      return ok(undefined);
+    }
+    return validateTokenAlias(site, token, token.base.value, []).map(() => {
+      token.removeValue();
+    });
+  }
+  const editable = token instanceof MutableToken ? token.base : token.override;
+  const removed = editable?.variantedValues.find((v) =>
+    arrayEqIgnoreOrder(v.variants, variants),
+  );
+  if (!removed) {
+    return ok(undefined);
+  }
+  const context = new VariantedStylesHelper(site, variants);
+  const inherited = context
+    .sortedActiveVariantedValue(token)
+    .reverse()
+    .find((v) => v !== removed);
+  return validateTokenAlias(
+    site,
+    token,
+    inherited?.value ?? token.value,
+    variants,
+  ).map(() => {
+    token.removeVariantedValue(variants);
+  });
+}
+
+/** Validates user input before writing the base value or a variant override. */
+export function setStyleTokenValue(
+  site: Site,
+  token: MutableToken<StyleToken> | OverrideableToken<StyleToken>,
+  value: string,
+  variants: VariantCombo = [],
+  vsh?: VariantedStylesHelper,
+): Result<void, StyleTokenValueError> {
+  const trimmed = value.trim();
+  return validateStyleTokenValue(site, token.type, trimmed)
+    .andThen(() => validateTokenAlias(site, token, trimmed, variants, vsh))
+    .map(() =>
+      variants.length > 0
+        ? token.setVariantedValue(variants, trimmed)
+        : token.setValue(trimmed),
+    );
+}
+
+function referencedTokens(
+  value: string,
+  tokens: Readonly<Record<string, FinalToken<StyleToken>>>,
+) {
+  return withoutNils(
+    extractAllReferencedTokenIds(value).map((id) =>
+      Object.hasOwn(tokens, id) ? tokens[id] : undefined,
+    ),
+  );
+}
+
+function maybeTokenRefCycle(
+  token: FinalToken<StyleToken>,
+  value: string,
+  tokens: Readonly<Record<string, FinalToken<StyleToken>>>,
+  vsh: VariantedStylesHelper,
+): string[] | undefined {
+  const path = new Set([token.base]);
+  const checked = new Set<StyleToken>();
+  const stack = [{ token: token.base, refs: referencedTokens(value, tokens) }];
+  while (stack.length) {
+    const current = stack[stack.length - 1];
+    const ref = current.refs.pop();
+    if (!ref) {
+      checked.add(current.token);
+      path.delete(current.token);
+      stack.pop();
+      continue;
+    }
+    if (path.has(ref.base)) {
+      return [...path, ref.base].map((t) => t.name);
+    }
+    if (!checked.has(ref.base)) {
+      path.add(ref.base);
+      stack.push({
+        token: ref.base,
+        refs: referencedTokens(vsh.getActiveTokenValue(ref), tokens),
+      });
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -210,10 +437,10 @@ export function siteFinalColorTokens(
 export function finalStyleTokensForDep(
   site: Site,
   depSite: Site,
-  opts: { includeTransitiveDeps?: DependencyWalkScope } = {}
+  opts: { includeTransitiveDeps?: DependencyWalkScope } = {},
 ): FinalToken<StyleToken>[] {
   return styleTokens(depSite, { includeDeps: opts.includeTransitiveDeps }).map(
-    (t) => toFinalToken(t, site)
+    mkToFinalToken(site),
   );
 }
 
@@ -225,41 +452,47 @@ export function styleTokenOverridesForDep(site: Site, depSite: Site) {
   return site.styleTokenOverrides.filter((o) => depTokens[o.token.uuid]);
 }
 
-export const componentToUsedTokens = maybeComputedFn(
+export const componentToUsedTokens = siteSelector(
   function componentsToUsedTokens(
     site: Site,
-    component: Component
+    component: Component,
   ): ReadonlyArray<StyleToken> {
     const usedTokens = new Set<StyleToken>();
+    const getTokensDict = memoize(() => siteFinalStyleTokensAllDepsDict(site));
     for (const tpl of flattenComponent(component)) {
       if (isTplVariantable(tpl)) {
-        xAddAll(usedTokens, tplToUsedTokens(site, tpl));
+        xAddAll(usedTokens, tplToUsedTokens(site, tpl, getTokensDict));
       }
     }
     return [...usedTokens.keys()];
-  }
+  },
 );
 
-const tplToUsedTokens = maybeComputedFn(function tplToUsedTokens(
+// Not cached per tpl or rule set: componentToUsedTokens depends on the whole
+// component anyway
+function tplToUsedTokens(
   site: Site,
-  tpl: TplNode
+  tpl: TplNode,
+  getTokensDict: () => ReturnType<typeof siteFinalStyleTokensAllDepsDict>,
 ): ReadonlyArray<StyleToken> {
   const collector = new Set<StyleToken>();
   for (const vs of tpl.vsettings) {
     const rulesets = expandRuleSets([vs.rs]);
     for (const rs of rulesets) {
-      xAddAll(collector, usedTokensForExp(site, rs, tpl));
+      xAddAll(collector, usedTokensForExp(site, rs, tpl, getTokensDict));
     }
   }
   return [...collector.keys()];
-});
+}
 
-const usedTokensForExp = maybeComputedFn(function usedTokensForExp(
+function usedTokensForExp(
   site: Site,
   rs: DeepReadonly<RuleSet>,
-  tpl: TplNode
+  tpl: TplNode,
+  getTokensDict: () => ReturnType<typeof siteFinalStyleTokensAllDepsDict>,
 ): ReadonlyArray<StyleToken> {
   const exp = readonlyRSH(rs, tpl);
+<<<<<<< HEAD
   let allTokensDict:
     | ReturnType<typeof siteFinalStyleTokensAllDepsDict>
     | undefined;
@@ -273,18 +506,31 @@ const usedTokensForExp = maybeComputedFn(function usedTokensForExp(
       }
       const dict = (allTokensDict ??= siteFinalStyleTokensAllDepsDict(site));
       const refTokens = withoutNils(refTokenIds.map((x) => dict[x]));
+=======
+  const collector = new Set<StyleToken>();
+  for (const prop of exp.props()) {
+    const val = exp.getRaw(prop);
+    if (val?.includes("--token-")) {
+      const allTokensDict = getTokensDict();
+      const refTokens = referencedTokens(val, allTokensDict);
+>>>>>>> upstream/master
       xAddAll(
         collector,
-        refTokens.map((t) => t.base)
+        refTokens.map((t) => t.base),
       );
       for (const token of refTokens) {
+<<<<<<< HEAD
         xAddAll(collector, usedTokensForToken(site, dict[token.uuid], dict));
+=======
+        xAddAll(collector, usedTokensForToken(site, token, allTokensDict));
+>>>>>>> upstream/master
       }
     }
   }
   return [...collector.keys()];
-});
+}
 
+<<<<<<< HEAD
 // `site` is unused. Without an observable argument `maybeComputedFn` does not
 // cache this in Studio.
 const usedTokensForToken = maybeComputedFn(function collectUsedTokensForToken(
@@ -300,7 +546,21 @@ const usedTokensForToken = maybeComputedFn(function collectUsedTokensForToken(
       sub = tryParseTokenRef(sub.value, allTokensDict);
     } else {
       break;
+=======
+// Lives only while observed by componentToUsedTokens, so that old token
+// dictionaries are released after token membership changes.
+const usedTokensForToken = maybeComputedFn(
+  function collectUsedTokensForToken(
+    _site: Site,
+    token: FinalToken<StyleToken>,
+    allTokensDict: ReturnType<typeof siteFinalStyleTokensAllDepsDict>,
+  ): ReadonlyArray<StyleToken> {
+    const used = new Set([token]);
+    for (const current of used) {
+      xAddAll(used, referencedTokens(current.value, allTokensDict));
+>>>>>>> upstream/master
     }
-  }
-  return [...collector.keys()];
-});
+    return [...used].map((t) => t.base);
+  },
+  { keepAlive: false },
+);
