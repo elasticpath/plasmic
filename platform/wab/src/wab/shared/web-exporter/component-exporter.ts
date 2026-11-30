@@ -1,19 +1,26 @@
 import { isSlot } from "@/wab/shared/SlotUtils";
 import {
+  isBaseVariant,
+  isCodeComponentVariant,
   isPrivateStyleVariant,
   isStandaloneVariantGroup,
+  isStyleVariant,
   tryGetBaseVariantSetting,
-  tryGetVariantSetting,
+  tryGetPrivateStyleVariant,
+  variantComboKey,
 } from "@/wab/shared/Variants";
 import { paramToVarName, toVarName } from "@/wab/shared/codegen/util";
-import { assert, switchType } from "@/wab/shared/common";
+import { assert, switchType, withoutNils } from "@/wab/shared/common";
 import { exprToInterpolatedString } from "@/wab/shared/copilot/dynamic-value-input";
 import {
+  allComponentStyleOrCodeComponentVariants,
   isPageComponent,
   tryGetVariantGroupValueFromArg,
 } from "@/wab/shared/core/components";
 import { stripParens, tryExtractJson } from "@/wab/shared/core/exprs";
+import { mkImageAssetRef } from "@/wab/shared/core/image-assets";
 import { JsonValue } from "@/wab/shared/core/lang";
+import { renderRichTextChildren } from "@/wab/shared/core/rich-text-util";
 import {
   UpdateVariableOperations,
   UpdateVariantOperations,
@@ -29,6 +36,7 @@ import {
   flattenTpls,
   getAllEventHandlersOfAttrType,
   getAllEventHandlersOfParamType,
+  isTplCodeComponent,
   isTplComponent,
   isTplTag,
   isTplTextBlock,
@@ -43,6 +51,7 @@ import {
   ImageAssetRef,
   Interaction,
   ObjectPath,
+  PageHref,
   RuleSet,
   Site,
   StyleTokenRef,
@@ -51,6 +60,7 @@ import {
   TplNode,
   TplSlot,
   TplTag,
+  VarRef,
   Variant,
   VariantSetting,
   isKnownCollectionExpr,
@@ -59,11 +69,13 @@ import {
   isKnownExprText,
   isKnownFunctionArg,
   isKnownFunctionExpr,
+  isKnownImageAssetRef,
   isKnownObjectPath,
   isKnownPageHref,
   isKnownPropParam,
   isKnownRawText,
   isKnownRenderExpr,
+  isKnownStyleTokenRef,
   isKnownTemplatedString,
   isKnownTplRef,
   isKnownVarRef,
@@ -74,7 +86,12 @@ import {
   isBoolType,
   isNumType,
   isOptionsType,
+  normalizeToChoiceObjects,
 } from "@/wab/shared/model/model-util";
+import {
+  makeVariantComboSorter,
+  sortedVariantCombos,
+} from "@/wab/shared/variant-sort";
 import {
   TplVisibility,
   getVariantSettingVisibility,
@@ -86,6 +103,7 @@ import {
 } from "@/wab/shared/web-exporter/component-utils";
 import {
   type ComponentJson,
+  type ComponentVariantGroupJson,
   type CustomCodeExprJson,
   type DataQueryJson,
   type ElementJson,
@@ -99,14 +117,17 @@ import {
   type PropJson,
   type StateJson,
   type VariantDefJson,
+  type VariantJson,
   type VariantOverrideJson,
 } from "@/wab/shared/web-exporter/schema";
 import {
   XmlAttrs,
+  XmlChild,
   XmlElement,
   mkXmlElement,
   toXml,
 } from "@/wab/shared/web-exporter/xml-utils";
+import { groupBy, uniqBy } from "lodash";
 
 /**
  * Renders a tpl subtree to HTML markup, used as the `baseVariantTplTree` string
@@ -130,7 +151,9 @@ function buildTplNode(tpl: TplNode, site: Site): XmlElement {
  */
 function serializeExprValue(expr: Expr): JsonValue | undefined {
   return switchType(expr)
-    .when(ImageAssetRef, (imageAssetRef) => imageAssetRef.asset.dataUri || "")
+    .when(ImageAssetRef, (imageAssetRef) =>
+      mkImageAssetRef(imageAssetRef.asset),
+    )
     .when(StyleTokenRef, (styleTokenRef) => styleTokenRef.token.uuid)
     .when(CompositeExpr, (compositeExpr) => tryExtractJson(compositeExpr))
     .when([CustomCode, ObjectPath, TemplatedString], (valueExpr) => {
@@ -140,6 +163,7 @@ function serializeExprValue(expr: Expr): JsonValue | undefined {
         ? jsonValue
         : exprToInterpolatedString(valueExpr);
     })
+    .when([VarRef, PageHref], (refExpr) => exprToInterpolatedString(refExpr))
     .elseUnsafe(() => undefined);
 }
 
@@ -169,7 +193,7 @@ export function getStylesFromRuleSet(rs: RuleSet): Record<string, string> {
 
 function getStylesFromVariantSetting(
   vs: VariantSetting,
-  tpl: TplNode
+  tpl: TplNode,
 ): Record<string, string> {
   const styles: Record<string, string> = getStylesFromRuleSet(vs.rs);
 
@@ -192,20 +216,23 @@ function getStylesFromVariantSetting(
   return Object.fromEntries(
     Object.entries(styles).filter(
       ([prop]) =>
-        prop !== PLASMIC_DISPLAY_NONE && isStylePropApplicable(tpl, prop)
-    )
+        prop !== PLASMIC_DISPLAY_NONE && isStylePropApplicable(tpl, prop),
+    ),
   );
 }
 
-// Attrs that are either rendered by buildTplTag (id, style, children) or store
-// internal asset data we don't need in Copilot (e.g. outerHTML on svg resolves
-// to a base64 data).
+// Attrs that are either rendered by buildTplTag (id, style, children) or hold
+// an svg icon's asset, which reads as its src instead (outerHTML).
 const RESERVED_ATTR_KEYS = new Set(["id", "style", "children", "outerHTML"]);
 
 function getAttrsFromVariantSetting(
-  vs: VariantSetting
+  vs: VariantSetting,
 ): Record<string, string> {
   const attrs: Record<string, string> = {};
+  const outerHtml = vs.attrs["outerHTML"];
+  if (isKnownImageAssetRef(outerHtml)) {
+    attrs["src"] = mkImageAssetRef(outerHtml.asset);
+  }
   for (const [key, expr] of Object.entries(vs.attrs)) {
     if (!RESERVED_ATTR_KEYS.has(key)) {
       const value = serializeExprToString(expr);
@@ -225,7 +252,7 @@ function getAttrsFromVariantSetting(
  */
 function getVisibilityAttrs(
   vs: VariantSetting,
-  opts?: { explicitVisible?: boolean }
+  opts?: { explicitVisible?: boolean },
 ): Record<string, string> {
   switch (getVariantSettingVisibility(vs)) {
     case TplVisibility.CustomExpr: {
@@ -245,15 +272,22 @@ function getVisibilityAttrs(
   }
 }
 
+function getMixinAttrs(vs: VariantSetting): Record<string, string> {
+  return vs.rs.mixins.length > 0
+    ? { "data-mixins": vs.rs.mixins.map((m) => m.uuid).join(" ") }
+    : {};
+}
+
 /**
- * Serializes repetition + visibility bindings as `data-*` attributes so they survive
- * read -> insertHtml (mirrors html-to-tpl's parsing):
+ * Serializes repetition + mixin + visibility bindings as `data-*` attributes
+ * (mirrors html-to-tpl's parsing):
  * - Repetition (base-vs only): `data-repeat` / `data-repeat-item` / `data-repeat-index`.
+ * - Mixins (the given vs): see getMixinAttrs.
  * - Visibility (the given vs): see getVisibilityAttrs.
  */
 function getStructuralBindingAttrs(
   tpl: TplNode,
-  vs: VariantSetting
+  vs: VariantSetting,
 ): Record<string, string> {
   const attrs: Record<string, string> = {};
 
@@ -270,16 +304,22 @@ function getStructuralBindingAttrs(
     }
   }
 
-  return { ...attrs, ...getVisibilityAttrs(vs) };
+  return { ...attrs, ...getMixinAttrs(vs), ...getVisibilityAttrs(vs) };
+}
+
+/** Serializes a styles record to a style attribute value. */
+function stylesToStyleAttr(styles: Record<string, unknown>): string {
+  return Object.entries(styles)
+    .map(([prop, value]) => `${normProp(prop)}: ${value}`)
+    .join("; ");
 }
 
 function getStyleString(vs: VariantSetting, tpl: TplNode): string | undefined {
   const styles = getStylesFromVariantSetting(vs, tpl);
-  const entries = Object.entries(styles);
-  if (entries.length === 0) {
+  if (Object.keys(styles).length === 0) {
     return undefined;
   }
-  return entries.map(([prop, value]) => `${prop}: ${value}`).join("; ");
+  return stylesToStyleAttr(styles);
 }
 
 function buildTplTag(tpl: TplTag, site: Site): XmlElement {
@@ -306,16 +346,31 @@ function buildTplTag(tpl: TplTag, site: Site): XmlElement {
 
   // Include repetition + visibility (data-*) bindings.
   for (const [key, value] of Object.entries(
-    getStructuralBindingAttrs(tpl, vs)
+    getStructuralBindingAttrs(tpl, vs),
   )) {
     attrs[key] = value;
   }
 
   // For text blocks, render inline with text content
   if (isTplTextBlock(tpl)) {
-    // Try to get text from vsettings.text (RawText)
+    // RawText: serialize the marker structure — plain runs as text, styled
+    // runs as <span style>, nested elements (NodeMarkers) recursively.
     if (isKnownRawText(vs.text)) {
-      return mkXmlElement(tpl.tag, attrs, [vs.text.text]);
+      const children = renderRichTextChildren<XmlChild>(
+        vs.text,
+        {
+          text: (text) => text,
+          styledRun: (text, cssRules) =>
+            mkXmlElement("span", { style: stylesToStyleAttr(cssRules) }, [
+              text,
+            ]),
+          nodeMarker: (markerTpl) => buildTplNode(markerTpl, site),
+        },
+        { spanClassName: "" },
+      );
+      const el = mkXmlElement(tpl.tag, attrs, children);
+      el.noPrettyPrint = true;
+      return el;
     }
     // Dynamic text (ExprText) -> `{{ jsExpr }}` interpolation.
     if (isKnownExprText(vs.text)) {
@@ -390,7 +445,7 @@ function buildTplComponent(tpl: TplComponent, site: Site): XmlElement {
 
   // Include repetition + visibility (data-*) bindings.
   for (const [key, value] of Object.entries(
-    getStructuralBindingAttrs(tpl, vs)
+    getStructuralBindingAttrs(tpl, vs),
   )) {
     attrs[key] = value;
   }
@@ -426,7 +481,7 @@ function buildTplSlot(tpl: TplSlot, site: Site): XmlElement {
 function getParamType(component: Component, param: any): string {
   // Check if this param is a variant group
   const variantGroup = component.variantGroups.find(
-    (group) => group.param === param
+    (group) => group.param === param,
   );
 
   if (variantGroup) {
@@ -457,49 +512,15 @@ function getParamType(component: Component, param: any): string {
   return param.type.name || "text";
 }
 
-interface TplOverride {
-  tplUuid: string;
-  styles: Record<string, string>;
-  attrs: Record<string, string>;
-}
-
-/** Extracts per-element style/attr overrides for a specific variant. */
-function getTplOverrides(
-  component: Component,
-  variant: Variant
-): TplOverride[] {
-  if (!component.tplTree) {
-    return [];
-  }
-
-  const overrides: TplOverride[] = [];
-
-  for (const tpl of flattenTpls(component.tplTree)) {
-    const vs = tryGetVariantSetting(tpl, [variant]);
-    if (!vs) {
-      continue;
-    }
-
-    const styles = getStylesFromVariantSetting(vs, tpl);
-    const attrs = {
-      ...getAttrsFromVariantSetting(vs),
-      ...getVisibilityAttrs(vs, { explicitVisible: true }),
-    };
-
-    if (Object.keys(styles).length > 0 || Object.keys(attrs).length > 0) {
-      overrides.push({ tplUuid: tpl.uuid, styles, attrs });
-    }
-  }
-
-  return overrides;
-}
-
 function buildComponentProps(component: Component): PropJson[] {
   return component.params
     .filter((param) => isKnownPropParam(param))
     .map((param) => {
+      // Options are stored either as plain values or as {label, value}
+      // objects; read always shows the labeled form so the tools have one
+      // shape to write back.
       const options = isOptionsType(param.type)
-        ? (param.type.options as string[])
+        ? normalizeToChoiceObjects(param.type.options)
         : undefined;
       const prop: PropJson = {
         __type: "Prop",
@@ -511,7 +532,7 @@ function buildComponentProps(component: Component): PropJson[] {
         prop.options = options;
       }
       if (param.defaultExpr) {
-        const defaultValue = serializeExprValue(param.defaultExpr);
+        const defaultValue = buildExprValueJson(component, param.defaultExpr);
         if (defaultValue !== undefined) {
           prop.default = defaultValue;
         }
@@ -525,7 +546,7 @@ function buildComponentProps(component: Component): PropJson[] {
  */
 export function buildExprJson(
   component: Component,
-  expr: Expr
+  expr: Expr,
 ): ExprJson | undefined {
   if (isKnownCustomCode(expr) || isKnownObjectPath(expr)) {
     return buildFallbackableExprJson(component, expr);
@@ -536,7 +557,7 @@ export function buildExprJson(
       text: expr.text.map((part) =>
         typeof part === "string"
           ? part
-          : buildFallbackableExprJson(component, part)
+          : buildFallbackableExprJson(component, part),
       ),
     };
   }
@@ -572,7 +593,7 @@ export function buildExprJson(
   }
   if (isKnownCollectionExpr(expr)) {
     return expr.exprs.map((item) =>
-      item ? buildExprValueJson(component, item) ?? null : null
+      item ? (buildExprValueJson(component, item) ?? null) : null,
     );
   }
   if (isKnownFunctionExpr(expr)) {
@@ -584,13 +605,27 @@ export function buildExprJson(
         : undefined,
     };
   }
+  if (isKnownImageAssetRef(expr)) {
+    return {
+      __type: "ImageAssetRef",
+      uuid: expr.asset.uuid,
+      name: expr.asset.name,
+    };
+  }
+  if (isKnownStyleTokenRef(expr)) {
+    return {
+      __type: "StyleTokenRef",
+      uuid: expr.token.uuid,
+      name: expr.token.name,
+    };
+  }
   return undefined;
 }
 
 /** Plain typed JSON when statically known, else the structural form. */
 function buildExprValueJson(
   component: Component,
-  expr: Expr
+  expr: Expr,
 ): ExprValueJson | undefined {
   const staticValue = tryExtractJson(expr);
   return staticValue !== undefined
@@ -600,10 +635,10 @@ function buildExprValueJson(
 
 function buildFallbackableExprJson(
   component: Component,
-  expr: CustomCode | ObjectPath
+  expr: CustomCode | ObjectPath,
 ): CustomCodeExprJson | ObjectPathExprJson {
   const exprJson: CustomCodeExprJson | ObjectPathExprJson = isKnownObjectPath(
-    expr
+    expr,
   )
     ? { __type: "ObjectPath", path: [...expr.path] }
     : { __type: "CustomCode", code: stripParens(expr.code) };
@@ -664,7 +699,7 @@ function buildComponentInteractions(component: Component): InteractionJson[] {
           ) {
             const condition = buildExprValueJson(
               component,
-              interaction.condExpr
+              interaction.condExpr,
             );
             if (condition !== undefined) {
               entry.condition = condition;
@@ -685,8 +720,8 @@ function extractInteractionCode(interaction: Interaction): string | undefined {
   return isKnownCustomCode(body)
     ? stripParens(body.code)
     : isKnownObjectPath(body)
-    ? body.path.join(".")
-    : undefined;
+      ? body.path.join(".")
+      : undefined;
 }
 
 /**
@@ -697,7 +732,7 @@ function extractInteractionCode(interaction: Interaction): string | undefined {
  */
 function buildInteractionArgs(
   component: Component,
-  interaction: Interaction
+  interaction: Interaction,
 ): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   for (const arg of interaction.args) {
@@ -707,8 +742,8 @@ function buildInteractionArgs(
         interaction.actionName === "updateVariable"
           ? UpdateVariableOperations
           : interaction.actionName === "updateVariant"
-          ? UpdateVariantOperations
-          : undefined;
+            ? UpdateVariantOperations
+            : undefined;
       if (operations && typeof num === "number" && operations[num]) {
         args[arg.name] = operations[num];
         continue;
@@ -736,7 +771,7 @@ function buildComponentStates(component: Component): StateJson[] {
       // dynamic bindings structurally (ObjectPath/CustomCode/TemplatedString).
       const initialValue = buildExprValueJson(
         component,
-        state.param.defaultExpr
+        state.param.defaultExpr,
       );
       if (initialValue !== undefined) {
         stateJson.initialValue = initialValue;
@@ -755,93 +790,130 @@ function buildComponentStates(component: Component): StateJson[] {
   });
 }
 
-interface SerializableVariant {
-  /** The model variant, used to read its per-element overrides. */
-  variant: Variant;
-  /** The variant's canonical JSON definition. */
-  variantDef: VariantDefJson;
+function variantJson(variant: Variant): VariantJson {
+  return {
+    __type: "Variant",
+    name: isStyleVariant(variant)
+      ? variant.selectors.join(", ")
+      : isCodeComponentVariant(variant)
+        ? variant.codeComponentVariantKeys.join(", ")
+        : toVarName(variant.name),
+    uuid: variant.uuid,
+  };
 }
 
-/**
- * Collects all variants to serialize (component variant groups + element style
- * variants), each paired with its canonical JSON definition.
- */
-function getComponentVariants(component: Component): SerializableVariant[] {
-  const result: SerializableVariant[] = [];
+function buildRootCodeComponentVariants(
+  component: Component,
+): VariantDefJson[] {
+  const root = component.tplTree;
+  if (!isTplCodeComponent(root)) {
+    return [];
+  }
+  return Object.entries(root.component.codeComponentMeta.variants).map(
+    ([key, meta]) => ({
+      __type: "RootCodeComponentVariant",
+      key,
+      displayName: meta.displayName,
+    }),
+  );
+}
+
+function buildComponentVariantDefs(component: Component): VariantDefJson[] {
+  const result: VariantDefJson[] = [];
 
   for (const variantGroup of component.variantGroups) {
     const group = paramToVarName(component, variantGroup.param);
-    const type = isStandaloneVariantGroup(variantGroup)
-      ? "boolean"
-      : variantGroup.multi
-      ? "multi"
-      : "single";
     for (const variant of variantGroup.variants) {
       result.push({
-        variant,
-        variantDef: {
-          __type: "ComponentVariant",
-          variant: {
-            __type: "Variant",
-            name: toVarName(variant.name),
-            uuid: variant.uuid,
-          },
-          type,
-          group,
-        },
+        __type: "ComponentVariant",
+        variant: variantJson(variant),
+        group,
       });
     }
   }
 
-  for (const variant of component.variants.filter(isPrivateStyleVariant)) {
+  for (const variant of allComponentStyleOrCodeComponentVariants(component)) {
     result.push({
-      variant,
-      variantDef: {
-        __type: "ElementVariant",
-        variant: {
-          __type: "Variant",
-          name: variant.selectors.join(", "),
-          uuid: variant.uuid,
-        },
-        elementUuid: variant.forTpl.uuid,
-      },
+      __type: "ComponentVariant",
+      variant: variantJson(variant),
     });
   }
 
+  result.push(...buildRootCodeComponentVariants(component));
   return result;
 }
 
-function buildComponentVariantDefs(component: Component): VariantDefJson[] {
-  return getComponentVariants(component).map((entry) => entry.variantDef);
+function buildVariantGroups(component: Component): ComponentVariantGroupJson[] {
+  return component.variantGroups.map((variantGroup) => ({
+    __type: "VariantGroup",
+    name: paramToVarName(component, variantGroup.param),
+    uuid: variantGroup.uuid,
+    type: isStandaloneVariantGroup(variantGroup)
+      ? "toggle"
+      : variantGroup.multi
+        ? "multi"
+        : "single",
+  }));
+}
+
+function buildElementOverride(
+  tpl: TplNode,
+  vs: VariantSetting,
+): ElementOverrideJson | undefined {
+  const styles = getStylesFromVariantSetting(vs, tpl);
+  const attrs = {
+    ...getAttrsFromVariantSetting(vs),
+    ...getMixinAttrs(vs),
+    ...getVisibilityAttrs(vs, { explicitVisible: true }),
+  };
+  if (Object.keys(styles).length === 0 && Object.keys(attrs).length === 0) {
+    return undefined;
+  }
+  const selectors = tryGetPrivateStyleVariant(vs.variants)?.selectors;
+  return {
+    __type: "ElementOverride",
+    uuid: tpl.uuid,
+    ...(selectors ? { pseudoSelectors: [...selectors] } : {}),
+    ...(Object.keys(styles).length > 0 ? { styles } : {}),
+    ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
+  };
 }
 
 function buildVariantOverrides(
-  component: Component
+  component: Component,
+  site: Site,
 ): VariantOverrideJson[] | undefined {
-  const variantOverrides: VariantOverrideJson[] = [];
-  for (const { variant, variantDef } of getComponentVariants(component)) {
-    const overrides = getTplOverrides(component, variant);
-    if (overrides.length === 0) {
-      continue;
-    }
-    variantOverrides.push({
-      __type: "VariantOverride",
-      variant: variantDef.variant,
-      elements: overrides.map((o) => {
-        const element: ElementOverrideJson = {
-          __type: "ElementOverride",
-          uuid: o.tplUuid,
-        };
-        if (Object.keys(o.styles).length > 0) {
-          element.styles = o.styles;
-        }
-        if (Object.keys(o.attrs).length > 0) {
-          element.attrs = o.attrs;
-        }
-        return element;
-      }),
-    });
+  if (!component.tplTree) {
+    return undefined;
   }
+  const settings = flattenTpls(component.tplTree).flatMap((tpl) =>
+    tpl.vsettings
+      .filter((vs) => !isBaseVariant(vs.variants))
+      .map((vs) => ({
+        tpl,
+        vs,
+        combo: vs.variants.filter((v) => !isPrivateStyleVariant(v)),
+      })),
+  );
+  const settingsByCombo = groupBy(settings, (s) => variantComboKey(s.combo));
+  const combos = sortedVariantCombos(
+    uniqBy(
+      settings.map((s) => s.combo).filter((combo) => combo.length > 0),
+      variantComboKey,
+    ),
+    makeVariantComboSorter(site, component),
+  );
+  const variantOverrides = ["", ...combos.map(variantComboKey)]
+    .map((variantCombo): VariantOverrideJson => ({
+      __type: "VariantOverride",
+      variantCombo,
+      elements: withoutNils(
+        (settingsByCombo[variantCombo] ?? []).map(({ tpl, vs }) =>
+          buildElementOverride(tpl, vs),
+        ),
+      ),
+    }))
+    .filter((o) => o.elements.length > 0);
   return variantOverrides.length > 0 ? variantOverrides : undefined;
 }
 
@@ -859,8 +931,8 @@ function buildPageMeta(component: Component): PageMetaJson | undefined {
     value == null
       ? undefined
       : typeof value === "string"
-      ? value
-      : serializeExprToString(value);
+        ? value
+        : serializeExprToString(value);
   const title = serializeMetaField(pm.title);
   const description = serializeMetaField(pm.description);
   const canonical = serializeMetaField(pm.canonical);
@@ -890,12 +962,12 @@ export function buildComponentResource(
     // an async lookup) and injected here, so this stays free of studioCtx.
     dataQueries?: DataQueryJson[];
     legacyDataQueries?: LegacyDataQueryJson[];
-  }
+  },
 ): ComponentJson {
   const pageMeta = buildPageMeta(component);
   const fromProject = getDataPlasmicProject(opts.site, component);
   const states = buildComponentStates(component);
-  const variantSettings = buildVariantOverrides(component);
+  const variantSettings = buildVariantOverrides(component, opts.site);
   const interactions = buildComponentInteractions(component);
   return {
     __type: "Component",
@@ -905,6 +977,7 @@ export function buildComponentResource(
     ...(pageMeta ? { pageMeta } : {}),
     ...(fromProject ? { fromProject } : {}),
     props: buildComponentProps(component),
+    variantGroups: buildVariantGroups(component),
     variants: buildComponentVariantDefs(component),
     ...(states.length > 0 ? { states } : {}),
     ...(interactions.length > 0 ? { interactions } : {}),
@@ -922,7 +995,7 @@ export function buildComponentResource(
 /** Build the canonical JSON model for a standalone element (tpl subtree). */
 export function buildElementResource(
   tpl: TplNode,
-  opts: { site: Site }
+  opts: { site: Site },
 ): ElementJson {
   return {
     __type: "Element",

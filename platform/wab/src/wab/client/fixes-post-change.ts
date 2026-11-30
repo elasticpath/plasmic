@@ -1,4 +1,4 @@
-import { DbCtx } from "@/wab/client/db";
+import { reportError } from "@/wab/client/ErrorNotifications";
 import { StudioCtx } from "@/wab/client/studio-ctx/StudioCtx";
 import { FrameViewMode } from "@/wab/shared/Arenas";
 import {
@@ -22,7 +22,6 @@ import {
   RecordedChanges,
   mergeRecordedChanges,
 } from "@/wab/shared/core/observable-model";
-import { isTagListContainer } from "@/wab/shared/core/rich-text-util";
 import { getAllSiteFrames, isTplAttachedToSite } from "@/wab/shared/core/sites";
 import {
   ensureCorrectImplicitStates,
@@ -41,6 +40,8 @@ import {
   isTplVariantable,
   tryGetOwnerSite,
 } from "@/wab/shared/core/tpls";
+import { undoChanges } from "@/wab/shared/core/undo-util";
+import { isTagListContainer } from "@/wab/shared/html";
 import {
   Arg,
   RenderExpr,
@@ -60,6 +61,17 @@ import {
 import { fixupForPlume } from "@/wab/shared/plume/plume-utils";
 import { isStretchyComponent } from "@/wab/shared/sizingutils";
 
+export function rollbackChanges(
+  studioCtx: StudioCtx,
+  changes: RecordedChanges["changes"],
+) {
+  try {
+    studioCtx.recorder.withRecording(() => undoChanges(changes));
+  } catch (error) {
+    reportError(error);
+  }
+}
+
 /**
  * Applies various fixes to the tpl trees based on the argument changes.
  * These should be fixes that do not effect the integrity of the
@@ -68,55 +80,59 @@ import { isStretchyComponent } from "@/wab/shared/sizingutils";
  */
 export function fixupForChanges(
   studioCtx: StudioCtx,
-  changes: RecordedChanges
+  changes: RecordedChanges,
 ) {
   let summary = summarizeChanges(studioCtx, changes);
 
+  const originalLength = changes.changes.length;
   const applyFix = (f: () => void) => {
-    const subchanges = studioCtx.recorder.withRecording(f);
-    const newChanges = mergeRecordedChanges(changes, subchanges);
-    const newSummary = summarizeChanges(studioCtx, newChanges);
-    return tuple(newChanges, newSummary);
+    try {
+      changes = mergeRecordedChanges(
+        changes,
+        studioCtx.recorder.withRecording(f),
+      );
+      summary = summarizeChanges(studioCtx, changes);
+    } catch (e) {
+      // The caller rolls back the original change.
+      rollbackChanges(studioCtx, changes.changes.slice(originalLength));
+      throw e;
+    }
   };
 
   if (changes.changes.length > 0) {
     // Do model-related fixes
-    [changes, summary] = applyFix(() =>
-      fixupVirtualSlotArgs(studioCtx.dbCtx(), studioCtx.tplMgr(), summary)
-    );
+    applyFix(() => fixupVirtualSlotArgs(studioCtx.tplMgr(), summary));
 
-    [changes, summary] = applyFix(() =>
-      fixupForPlume(summary, studioCtx.focusedViewCtx())
-    );
+    applyFix(() => fixupForPlume(summary, studioCtx.focusedViewCtx()));
 
-    [changes, summary] = applyFix(() => fixupGridChildren(summary));
+    applyFix(() => fixupGridChildren(summary));
 
-    [changes, summary] = applyFix(() => {
+    applyFix(() => {
       fixupBaseVariantSettings(studioCtx.tplMgr(), summary);
       fixupFrameViewModeByRootSize(studioCtx.site);
     });
 
-    [changes, summary] = applyFix(() => {
+    applyFix(() => {
       fixupTextTags(summary);
     });
 
-    [changes, summary] = applyFix(() => {
+    applyFix(() => {
       fixupIncorrectlyNamedNodes(summary, studioCtx);
       fixupImplicitStates(summary);
     });
 
-    [changes, summary] = applyFix(() => {
+    applyFix(() => {
       fixupSlotParamsOrder(summary);
     });
   }
 
-  [changes, summary] = applyFix(() => {
+  applyFix(() => {
     fixupComponentUpdatedAt(summary);
   });
 
   // Now do view-related fixes
 
-  [changes, summary] = applyFix(() => {
+  applyFix(() => {
     // Before we perform any fixes from view state, we make sure that
     // we only have valid ViewCtxs
     studioCtx.pruneInvalidViewCtxs();
@@ -265,7 +281,7 @@ function fixupTextTags(summary: ChangeSummary) {
 // and that components with public states will receive a name
 function fixupIncorrectlyNamedNodes(
   summary: ChangeSummary,
-  studioCtx: StudioCtx
+  studioCtx: StudioCtx,
 ) {
   for (const tree of summary.newTrees) {
     const tplMgr = studioCtx.tplMgr();
@@ -286,7 +302,7 @@ function fixupImplicitStates(summary: ChangeSummary) {
           removeImplicitStatesAfterRemovingTplNode(
             site,
             component,
-            state.tplNode
+            state.tplNode,
           );
         }
       }
@@ -332,9 +348,8 @@ function fixupImplicitStates(summary: ChangeSummary) {
  * "fix up" the forking or virtual node updates here, after the change has happened.
  */
 export function fixupVirtualSlotArgs(
-  dbCtx: DbCtx,
   tplMgr: TplMgr,
-  summary: Pick<ChangeSummary, "updatedNodes" | "newTrees">
+  summary: Pick<ChangeSummary, "updatedNodes" | "newTrees">,
 ) {
   // Gather up all the new values to see what TplSlot or TplComponent themselves
   // have been updated.
@@ -392,9 +407,6 @@ export function fixupVirtualSlotArgs(
   // affected by updatedTplSlots, because some of those updatedTplSlots may
   // contain one of these newTplComponents, and they need to have their virtual
   // contents filled in first before they are copied to affected TplComponents
-  dbCtx.maybeObserveComponents(
-    Array.from(newTplComponents).map((tpl) => $$$(tpl).owningComponent())
-  );
   for (const tplc of newTplComponents) {
     fillVirtualSlotContents(tplMgr, tplc);
   }
@@ -407,14 +419,14 @@ export function fixupVirtualSlotArgs(
     const affectedComponents = new Set(
       Array.from(updatedTplSlots)
         .map((slot) => param2Components.get(slot.param))
-        .filter(notNil)
+        .filter(notNil),
     );
     const affectedTplComponents = allTplComponents.filter((tplc) => {
       if (!affectedComponents.has(tplc.component)) {
         return false;
       }
       const slots = Array.from(updatedTplSlots).filter((slot) =>
-        tplc.component.params.includes(slot.param)
+        tplc.component.params.includes(slot.param),
       );
       for (const slot of slots) {
         const arg = $$$(tplc).getSlotArgForParam(slot.param);
@@ -424,12 +436,9 @@ export function fixupVirtualSlotArgs(
       }
       return false;
     });
-    dbCtx.maybeObserveComponents(
-      affectedTplComponents.map((tpl) => $$$(tpl).owningComponent())
-    );
     for (const tplc of affectedTplComponents) {
       const slots = Array.from(updatedTplSlots).filter((slot) =>
-        tplc.component.params.includes(slot.param)
+        tplc.component.params.includes(slot.param),
       );
       fillVirtualSlotContents(tplMgr, tplc, slots);
     }
@@ -439,7 +448,7 @@ export function fixupVirtualSlotArgs(
 function fixupSlotParamsOrder(summary: ChangeSummary) {
   for (const component of summary.updatedComponents) {
     const slotParams = component.params.filter((param) =>
-      isKnownSlotParam(param)
+      isKnownSlotParam(param),
     );
 
     // Skip code components, since they don't have tpl trees

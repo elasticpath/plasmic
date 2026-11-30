@@ -1,6 +1,5 @@
 import { useUsersMap } from "@/wab/client/api-hooks";
-import { useRRouteMatch } from "@/wab/client/cli-routes";
-import MenuItem from "@/wab/client/components/MenuItem";
+import { PublicLink } from "@/wab/client/components/PublicLink";
 import { renderContentEntryFormFields } from "@/wab/client/components/cms/CmsEntryDetails";
 import {
   useCmsDatabase,
@@ -11,17 +10,24 @@ import {
   useMutateRow,
 } from "@/wab/client/components/cms/cms-contexts";
 import { reactConfirm } from "@/wab/client/components/quick-modals";
+import { FormattedTime } from "@/wab/client/components/time/FormattedTime";
 import { Spinner } from "@/wab/client/components/widgets";
 import Button from "@/wab/client/components/widgets/Button";
 import { useApi } from "@/wab/client/contexts/AppContexts";
+import { PlasmicMenuItem } from "@/wab/client/plasmic/plasmic_kit_dashboard/PlasmicMenuItem";
+import { useHistory } from "@/wab/client/route/HistoryProvider";
+import { Redirect } from "@/wab/client/route/Redirect";
+import { Switch, switchCase, switchDefault } from "@/wab/client/route/Switch";
+import { useMatchedRoute } from "@/wab/client/route/useMatchedRoute";
 import { CmsDatabaseId, CmsRowId, CmsTableId } from "@/wab/shared/ApiSchema";
 import { spawn } from "@/wab/shared/common";
 import { APP_ROUTES } from "@/wab/shared/route/app-routes";
-import { fillRoute } from "@/wab/shared/route/route";
-import { formatDateMediumTimeShort } from "@/wab/shared/utils/date-utils";
+import {
+  formatDateMediumTimeShort,
+  toInstant,
+} from "@/wab/shared/utils/date-utils";
 import { Form, message } from "antd";
 import React from "react";
-import { Redirect, Route, Switch, useHistory } from "react-router";
 
 export function CmsEntryHistory(props: {
   databaseId: CmsDatabaseId;
@@ -29,9 +35,10 @@ export function CmsEntryHistory(props: {
   rowId: CmsRowId;
 }) {
   const { databaseId, tableId, rowId } = props;
+  const labelPrefix = React.useId();
   const revisions = useCmsRowHistory(rowId);
   const { data: userById } = useUsersMap(
-    (revisions ?? []).map((rev) => rev.createdById)
+    (revisions ?? []).map((rev) => rev.createdById),
   );
 
   if (!revisions) {
@@ -47,81 +54,117 @@ export function CmsEntryHistory(props: {
       }}
     >
       <div style={{ overflow: "auto", maxHeight: "100%" }}>
-        <Switch>
-          <Route
-            path={APP_ROUTES.cmsEntryRevision.pattern}
-            render={({ match }) => (
-              <>
-                {revisions.map((revision) => (
-                  <MenuItem
-                    selected={match.params.revisionId === revision.id}
-                    href={fillRoute(APP_ROUTES.cmsEntryRevision, {
-                      revisionId: revision.id,
-                      tableId,
-                      rowId,
-                      databaseId,
-                    })}
-                    key={revision.id}
-                  >
-                    <div>
-                      {formatDateMediumTimeShort(new Date(revision.createdAt))}
-                      <div>
-                        {revision.isPublished ? (
-                          <span style={{ color: "#4b4" }}>Published</span>
-                        ) : (
-                          <span style={{ color: "#999" }}>Autosave</span>
-                        )}
-                        {userById &&
-                          revision.createdById &&
-                          userById[revision.createdById] &&
-                          ((user) => (
-                            <span>
-                              {" "}
-                              <span style={{ color: "#999" }}>by</span>{" "}
-                              {user.firstName} {user.lastName}
+        <Switch
+          cases={[
+            switchCase({
+              route: APP_ROUTES.cmsEntryRevision,
+              render: ({ revisionId }) => (
+                <>
+                  {revisions.map((revision) => {
+                    const createdAt = toInstant(revision.createdAt);
+                    const status = revision.isPublished
+                      ? "Published"
+                      : "Autosave";
+                    const selected = revisionId === revision.id;
+                    const labelId = `${labelPrefix}-${revision.id}`;
+                    return (
+                      <PlasmicMenuItem
+                        key={revision.id}
+                        selected={selected}
+                        root={{
+                          // Move Link to be a sibling to avoid nested focus inside <a>
+                          as: "div",
+                          props: { platform: undefined },
+                          wrapChildren: (children) => (
+                            <>
+                              <PublicLink
+                                aria-current={selected ? "page" : undefined}
+                                aria-labelledby={labelId}
+                                className="stretched-link"
+                                href={APP_ROUTES.cmsEntryRevision.fill({
+                                  revisionId: revision.id,
+                                  tableId,
+                                  rowId,
+                                  databaseId,
+                                })}
+                              />
+                              {children}
+                            </>
+                          ),
+                        }}
+                      >
+                        <div id={labelId}>
+                          <FormattedTime
+                            value={createdAt}
+                            format={formatDateMediumTimeShort}
+                          />
+                          <div>
+                            <span
+                              style={{
+                                color: revision.isPublished ? "#4b4" : "#999",
+                              }}
+                            >
+                              {status}
                             </span>
-                          ))(userById[revision.createdById])}
-                      </div>
-                    </div>
-                  </MenuItem>
-                ))}
-              </>
-            )}
-          />
-          <Route
-            path={APP_ROUTES.cmsEntryRevisions.pattern}
-            render={() => {
-              if (revisions.length === 0) {
-                return "No revision history";
-              } else {
-                return (
-                  <Redirect
-                    to={fillRoute(APP_ROUTES.cmsEntryRevision, {
-                      ...props,
-                      revisionId: revisions[0].id,
-                    })}
-                  />
-                );
-              }
-            }}
-          />
-        </Switch>
+                            {userById &&
+                              revision.createdById &&
+                              userById[revision.createdById] &&
+                              ((user) => (
+                                <span>
+                                  {" "}
+                                  <span style={{ color: "#999" }}>by</span>{" "}
+                                  {user.firstName} {user.lastName}
+                                </span>
+                              ))(userById[revision.createdById])}
+                          </div>
+                        </div>
+                      </PlasmicMenuItem>
+                    );
+                  })}
+                </>
+              ),
+            }),
+            switchCase({
+              route: APP_ROUTES.cmsEntryRevisions,
+              render: () => {
+                if (revisions.length === 0) {
+                  return "No revision history";
+                } else {
+                  return (
+                    <Redirect
+                      to={APP_ROUTES.cmsEntryRevision.fill({
+                        ...props,
+                        revisionId: revisions[0].id,
+                      })}
+                    />
+                  );
+                }
+              },
+            }),
+            switchDefault({ render: () => null }),
+          ]}
+        />
       </div>
-      <Route
-        exact
-        path={APP_ROUTES.cmsEntryRevision.pattern}
-        render={({ match }) => (
-          <EntryRevisionView {...props} key={match.params.revisionId} />
-        )}
+      <Switch
+        cases={[
+          switchCase({
+            exact: true,
+            route: APP_ROUTES.cmsEntryRevision,
+            render: ({ revisionId }) => (
+              <EntryRevisionView {...props} key={revisionId} />
+            ),
+          }),
+          switchDefault({ render: () => null }),
+        ]}
       />
     </div>
   );
 }
 
 function EntryRevisionView() {
-  const { databaseId, tableId, rowId, revisionId } = useRRouteMatch(
-    APP_ROUTES.cmsEntryRevision
-  )!.params;
+  const { databaseId, tableId, rowId, revisionId } = useMatchedRoute(
+    APP_ROUTES.cmsEntryRevision,
+  )!.pathParams;
 
   const database = useCmsDatabase(databaseId);
   const table = useCmsTable(databaseId, tableId);
@@ -163,7 +206,7 @@ function EntryRevisionView() {
                   content: "Restoring data...",
                   key: "update-message",
                   duration: undefined,
-                })
+                }),
               );
               await api.updateCmsRow(rowId, {
                 draftData: revision.data,
@@ -176,11 +219,11 @@ function EntryRevisionView() {
                 message.success({
                   content: "Revision restored!",
                   key: "update-message",
-                })
+                }),
               );
 
               history.push(
-                fillRoute(APP_ROUTES.cmsEntry, { databaseId, tableId, rowId })
+                APP_ROUTES.cmsEntry.fill({ databaseId, tableId, rowId }),
               );
             }}
           >
@@ -191,7 +234,7 @@ function EntryRevisionView() {
           table,
           database,
           database.extraData.locales,
-          true
+          true,
         )}
       </Form>
     </div>
