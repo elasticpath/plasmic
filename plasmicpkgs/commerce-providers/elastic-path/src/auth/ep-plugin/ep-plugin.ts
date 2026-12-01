@@ -64,6 +64,16 @@ import {
   readAccountOrder,
 } from "./account-order-detail";
 import {
+  AccountPasswordError,
+  CHANGE_PASSWORD_BODY_MESSAGE,
+  PASSWORD_PROFILE_UNAVAILABLE_MESSAGE,
+  PASSWORD_UPSTREAM_MESSAGE,
+  parseChangePasswordBody,
+  readMatchingPasswordProfileInfo,
+  updateAccountMemberPassword,
+  verifyAccountMemberPassword,
+} from "./account-password";
+import {
   AccountAuthenticationSettingsError,
   AccountMemberReadError,
   AccountMemberUpdateError,
@@ -1574,6 +1584,97 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
               502,
               "Elastic Path was unreachable."
             );
+          }
+        }
+      ),
+
+      epAccountChangePassword: createAuthEndpoint(
+        "/ep/account/password/change",
+        { method: "POST" },
+        async (ctx) => {
+          const existing = await readExistingSession(ctx);
+          if (!existing?.user || !existing?.session) return noSessionError();
+
+          const parsed = parseChangePasswordBody(ctx.body);
+          if (!parsed.ok) {
+            return jsonError("invalid_input", 400, CHANGE_PASSWORD_BODY_MESSAGE);
+          }
+
+          const session = sessionWithLapseApplied(existing.session);
+          const memberId = session.epMemberId;
+          if (typeof memberId !== "string" || !memberId) {
+            return noAccountMemberError();
+          }
+
+          const accountToken = heldAccountCredential(session);
+          if (!accountToken) {
+            if (session.epLapsedAccount) return accountLapsedError();
+            return noAccountCredentialError();
+          }
+
+          if (
+            typeof session.epAccessToken !== "string" ||
+            !session.epAccessToken ||
+            typeof session.epHost !== "string" ||
+            !session.epHost ||
+            typeof session.epClientId !== "string" ||
+            !session.epClientId
+          ) {
+            return jsonError("upstream_error", 502, PASSWORD_UPSTREAM_MESSAGE);
+          }
+
+          try {
+            const realmId = await readAuthenticationRealmId({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+            });
+            const profileId = await passwordProfileId(
+              session.epHost,
+              session.epAccessToken
+            );
+            const record = await readMatchingPasswordProfileInfo({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+              accountToken,
+              realmId,
+              memberId,
+              passwordProfileId: profileId,
+            });
+            await verifyAccountMemberPassword({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+              username: record.username,
+              passwordProfileId: profileId,
+              currentPassword: parsed.currentPassword,
+              memberId,
+            });
+            await updateAccountMemberPassword({
+              host: session.epHost,
+              clientId: session.epClientId,
+              implicitToken: session.epAccessToken,
+              accountToken,
+              realmId,
+              memberId,
+              passwordProfileInfoId: record.id,
+              newPassword: parsed.newPassword,
+            });
+            return ctx.json(epIdentityPayload("changePassword", {}));
+          } catch (err) {
+            if (err instanceof AccountPasswordError) {
+              return jsonError(err.code, err.status, err.message);
+            }
+            if (
+              err instanceof EpAccountTokenError &&
+              (err.code === "password_profile_unresolved" ||
+                err.code === "password_profile_ambiguous")
+            ) {
+              return jsonError(
+                "password_profile_unavailable",
+                502,
+                PASSWORD_PROFILE_UNAVAILABLE_MESSAGE
+              );
+            }
+            return jsonError("upstream_error", 502, PASSWORD_UPSTREAM_MESSAGE);
           }
         }
       ),

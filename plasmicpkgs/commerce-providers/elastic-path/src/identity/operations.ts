@@ -47,6 +47,18 @@ export type EpAccountMemberUpdateRequest =
   | { name: string; email?: string }
   | { email: string; name?: string };
 
+/**
+ * A password change. Both values are sent as entered. The server derives
+ * the member, username, and password profile.
+ */
+export interface EpAccountChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/** Success carries no fields. The shopper session is unchanged. */
+export type EpAccountChangePasswordResult = Record<string, never>;
+
 /** One saved address of the selected organisation. */
 export interface EpAccountAddress {
   id: string;
@@ -301,6 +313,10 @@ export interface EpIdentityOperations {
     request: EpAccountMemberUpdateRequest;
     response: EpAccountMemberResult;
   };
+  changePassword: {
+    request: EpAccountChangePasswordRequest;
+    response: EpAccountChangePasswordResult;
+  };
 }
 
 export type EpIdentityOperationName = keyof EpIdentityOperations;
@@ -344,6 +360,7 @@ export const EP_IDENTITY_ROUTES: {
     method: "POST",
   },
   updateMember: { path: "/ep/account/member/update", method: "POST" },
+  changePassword: { path: "/ep/account/password/change", method: "POST" },
 };
 
 export const EP_IDENTITY_OPERATION_NAMES = Object.keys(

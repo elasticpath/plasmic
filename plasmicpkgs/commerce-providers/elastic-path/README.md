@@ -731,6 +731,28 @@ Elastic Path rejection is `account_member_update_failed` with Elastic Path's
 status and `errors[0].detail` as the message. Changing `email` does not
 change the login username.
 
+`POST /ep/account/password/change` takes `{ currentPassword, newPassword }`.
+Both must be non-empty strings and are not trimmed. Any other field, including
+a confirmation, is `invalid_input`. The server derives the realm, the
+configured password profile, the member id, the login username, and the
+password-profile record. It does not take those from the browser. It verifies
+the current password against that username, and continues only when Elastic
+Path returns 201 and `meta.account_member_id` is the session member. The token
+from that check is discarded. Only then does it update the password. Success
+is `{}`. The shopper session and selected organisation stay as they were.
+An existing account-management token is not revoked by this change. A wrong
+current password, or a verification that names a different member, is
+`current_password_invalid` and does not update the password. A new password
+the profile rejects is `password_rejected`. A member with no single usable
+password-profile record, including an SSO-only member, is
+`password_profile_unavailable`. Other failures are `upstream_error`. These
+responses are fixed text: they do not include Elastic Path's error body,
+usernames, or tokens. This is for password-profile accounts only. Password
+recovery and reset are not part of it. Serve the route over HTTPS.
+Rate-limit current-password verification at the gateway. This package does
+not rate-limit it, and better-auth's production request limit is not a
+substitute.
+
 `POST /ep/account/roster` reads the same list later in the session. With no
 body it reads every page on the server and answers the whole list. With
 `{ limit?, offset? }` it answers that one page; Elastic Path caps a page at
@@ -1078,6 +1100,16 @@ Then bind the `EPProductProvider` component's advanced `product` prop to `$q.pro
 - **EPAccountRegistrationField** — Name, email, username, password, or confirm-password input for the Registration Form Provider. Registers with that form and renders its own validation error. Does not publish the value. Name, email, and password are required. Username is required only when that field is present, and then it is sent separately from email. Confirm password is checked only when that field is present, and it is never sent
 - **EPAccountProfileFormProvider** — Profile form boundary inside the Account Provider. Edits the signed-in member's name and email and publishes only `$ctx.accountProfileFormData` (`status`, `error`, `isSubmitting`). A normal Studio button calls this Provider's `submit()` ref action. `submit()` no-ops in the Plasmic canvas. At runtime it sends only the fields the shopper changed, then the Account Provider reloads. Nothing is sent when no field changed. If the write succeeds and the reload fails, the shopper stays signed in and the form reports that the account could not be refreshed
 - **EPAccountProfileField** — Name or email input for the Profile Form Provider. Shows the value from `$ctx.account.accountMember` until the shopper edits it, and keeps that edit if the account reloads. Does not publish the value
+- **EPAccountChangePasswordFormProvider** — Password-change form inside the Account Provider, for a signed-in member. Owns the current, new, and confirm passwords and publishes only `$ctx.accountChangePasswordFormData` (`status`: `idle | submitting | submitted | error`, `isSubmitting`, `error`: `{ code, message } | null`). A normal Studio button calls this Provider's `submit()` ref action. `submit()` does not change a password in the Studio canvas. Confirmation is always required and is never sent. Success clears the three fields and leaves the shopper session as it was. A recoverable error keeps the entered values. Preview State is Studio only: `auto` and `idle` follow the form; `submitting`, `submitted`, `error`, and `confirmMismatch` force that state, with a fixed safe message for the last two. Published pages ignore Preview State
+- **EPAccountChangePasswordField** — Current, new, or confirm-password input for the Change Password Form Provider (`name`: `currentPassword`, `newPassword`, or `confirmPassword`). Password inputs, with autocomplete `current-password` for the current password and `new-password` for the other two. Read-only in the Studio canvas and while a change is submitting. Does not publish the value
+
+Place it inside an authenticated Account Gate. The form does not add a layout of its own:
+
+1. **EP Account Provider**, then **EP Account Gate** with When set to `authenticated`.
+2. Inside that gate, **EP Account Change Password Form Provider**.
+3. In its slot, three **EP Account Change Password Field** elements, one for each name: `currentPassword`, `newPassword`, `confirmPassword`. A designer can rearrange them. Leaving out the confirm field does not make confirmation optional.
+4. A native button whose click action is the form's Submit ref action.
+5. Native text bound to `$ctx.accountChangePasswordFormData.error?.message`, and to `$ctx.accountChangePasswordFormData.status` when the page should show success.
 - **EPAccountGate** — Renders children when `$ctx.account` matches a condition (`authenticated`, `anonymous`, `selected`, `lapsed`). Consumes the Provider boundary; does not fetch
 - **EPAccountField** — Displays one `$ctx.account` value (member id, member name, member email, or a selected or lapsed organisation name or id). Name and email are empty when the shopper is anonymous, the account is loading, or the profile is absent. Consumes the Provider boundary
 - **EPAccountAddressProvider** — Reads the selected organisation's saved addresses with `identity.accountAddresses()` and publishes `$ctx.accountAddresses` (`status`: `loading | ready | empty | error`, `addresses`, `total`, `error`: `{ code, message } | null`). Place it inside EP Account Provider. It takes no account id, token, filter, or path, and it has no reload action. A normal Studio button calls this Provider's `delete(addressId)` ref action with `$ctx.currentAccountAddress.id`. `delete` no-ops in the Plasmic canvas, does nothing while a delete is in progress, and does nothing again for an address that has already been deleted. At runtime it sends `identity.deleteAccountAddress({ id })` with that trimmed id, then reads the book again. The row stays until that read commits. While that cycle is in progress, every row's `$ctx.accountAddressDeleteData.isDeleting` is true, and only the address being deleted has `status: "deleting"`. Other rows stay `idle` with no error. If the delete succeeds and the read fails, that row stays `deleted` and the error is `account_addresses_refresh_failed`: `The saved address was deleted, but the address list could not be refreshed.` A later delete of a different address is still possible. While `$ctx.account.isLoading` is true, including logout and a reload of the same organisation, status is `loading`, `addresses` is empty, and it does not call. If that reload settles on the same selected organisation, the committed book is shown again without another call. A selected account loads the collection: rows are `ready`, and `{ addresses: [], total }` is `empty`. No selected organisation publishes `error` / `no_selected_account` and does not call. A lapsed organisation publishes `error` / `account_lapsed` and does not call. No account member, or no `$ctx.account`, publishes `error` / `no_account_member`. A failed read publishes `error` with `epIdentityErrorCode()` and the identity error message. `addresses` is empty unless `status` is `ready`. Changing the selected account publishes `loading` and no rows on that render, then loads the new organisation. After a successful create or delete, the address provider reads the book again. That read keeps the current rows visible until it commits, and it is not a Studio reload action. Preview State is Studio only: `auto` shows two sample addresses; `withAddresses`, `empty`, `loading`, `error`, `noSelectedAccount`, and `lapsed` force that state on the canvas. The canvas never calls `identity.accountAddresses()`. Published pages ignore Preview State

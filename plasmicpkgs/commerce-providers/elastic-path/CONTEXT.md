@@ -157,6 +157,19 @@ Accounts service. Distinct from the account they act for.
 _Avoid_: customer (a legacy Elastic Path service this package does not
 support), user (better-auth's record)
 
+**Password change**:
+A signed-in account member replacing their password-profile password.
+`identity.changePassword({ currentPassword, newPassword })` posts those two
+strings to `/ep/account/password/change`. The server derives the member, the
+login username, and the password-profile record, checks the current password
+against that username, and requires the returned member id to be the session
+member. The token that check mints is discarded, not stored and not revoked.
+The password update runs only after that check. The shopper session and the
+selected account stay as they were. An account-management token that already
+exists is not revoked. Confirmation is required in the form and is not sent.
+SSO-managed passwords, and any recovery or reset flow, are outside this.
+_Avoid_: logout, session revocation, forgot-password, recovery email
+
 **Selected account**:
 The organisation the account member is currently acting for, chosen from the
 accounts their membership grants. Determines account scope on every Elastic

@@ -402,6 +402,25 @@ optional **Location** after **Quantity**. On a multi-location store, a product
 stocked only at named locations was refused with `insufficient_stock`
 without it. Existing bindings are unchanged.
 
+`identity.changePassword({ currentPassword, newPassword })` and
+`POST /ep/account/password/change` change the signed-in member's
+password-profile password. The browser sends only those two non-empty
+strings. The server reads the username from that member's password-profile
+record, verifies the current password, and requires the returned member id
+to match the session. The token from verification is discarded. The update
+runs only after that check. Success is `{}`. The shopper session and selected
+account stay as they were, and an existing account-management token is not
+revoked. A wrong current password does not update it. SSO-managed passwords
+and password recovery are out of scope. Serve the route over HTTPS and
+rate-limit verification at the gateway. `EP Account Change Password Form
+Provider` (parent: EP Account Provider) and `EP Account Change Password
+Field` (parent: that form) publish `$ctx.accountChangePasswordFormData`
+(`status`, `isSubmitting`, `error`). The field name is `currentPassword`,
+`newPassword`, or `confirmPassword`. Confirmation is required even when the
+confirm field is omitted, and it is not sent. A native button calls the
+form's Submit action. The canvas does not change a password. Preview State
+can force idle, submitting, submitted, error, or a confirmation mismatch.
+
 `identity.updateMember({ name?, email? })` updates the signed-in account
 member's profile. The browser may send only a trimmed, non-empty `name`
 and/or `email`. The server writes those fields to the member's user

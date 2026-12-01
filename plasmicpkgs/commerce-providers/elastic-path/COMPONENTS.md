@@ -758,6 +758,7 @@ Lookup table for Plasmic dynamic value bindings (`$ctx.xxx`).
 | `currentAccountOrder` | EPAccountOrderDetailProvider | The `EpAccountOrderDetail` while `accountOrderDetailData.status` is `ready`: the history summary, `contact`, `shipping_address`, `billing_address`, and `items`. `null` in every other state, including when an outer history row published a summary |
 | `currentAccountOrderItem` | EPAccountOrderItemList | `id`, `name`, `sku`, `quantity`, `product_id`, `meta.display_price.with_tax.unit.formatted`, `meta.display_price.with_tax.value.formatted` |
 | `currentAccountOrderItemIndex` | EPAccountOrderItemList | `number` |
+| `accountChangePasswordFormData` | EPAccountChangePasswordFormProvider | `status` (`idle` \| `submitting` \| `submitted` \| `error`), `isSubmitting`, `error` (`{ code, message }` or `null`). Passwords are not published |
 
 ---
 
@@ -815,3 +816,48 @@ Bind name, SKU, quantity, and price with:
 On the canvas, with no detail provider above it, the list shows the sample lines and does not call. A published not-found or empty detail is not replaced by those samples.
 
 **refActions:** none. The repeated rows have none either. There is no Item Field component.
+
+---
+
+## 10. Account password change
+
+These two components change the signed-in member's password. They do not sign the shopper in again, and they do not replace the selected organisation. Password recovery is not part of this flow. It applies to password-profile accounts. An SSO-managed password is `password_profile_unavailable`.
+
+The browser calls `identity.changePassword({ currentPassword, newPassword })`, which posts to `/ep/account/password/change`. The server reads the username from that member's password-profile record, checks the current password, and requires the returned member id to be the session member. The token from that check is discarded. The password is updated only after the check succeeds. An existing account-management token is not revoked. Serve the storefront over HTTPS, and rate-limit that verification at the gateway. This package does neither.
+
+### EPAccountChangePasswordFormProvider
+
+**EP Account Change Password Form Provider.** Registration name `plasmic-commerce-ep-account-change-password-form-provider`. Required parent: `plasmic-commerce-ep-account-provider` (EP Account Provider). Use it inside an **EP Account Gate** whose When is `authenticated`.
+
+**Props:**
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `children` | slot | the three password fields | Fields, a native button, and native text. The provider does not add a layout |
+| `previewState` | `"auto" \| "idle" \| "submitting" \| "submitted" \| "error" \| "confirmMismatch"` | `"auto"` | Studio only. Published pages ignore it |
+
+**DataProviders:**
+
+- `accountChangePasswordFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The passwords are not in this object.
+
+**Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, and it does nothing while a change is already in progress. Confirmation is required even when the confirm field is not in the slot. A mismatch publishes `confirm_mismatch` and `Passwords do not match.` and does not call. Empty fields publish `invalid_input` and `Please complete the required fields.` and do not call. Success clears all three values. A recoverable error keeps them. Changing member or selected account clears them, and a late response does not overwrite that.
+
+**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `current_password_invalid` / `The current password is incorrect.` `confirmMismatch` publishes `confirm_mismatch` / `Passwords do not match.` The canvas does not call `identity.changePassword()`.
+
+### EPAccountChangePasswordField
+
+**EP Account Change Password Field.** Registration name `plasmic-commerce-ep-account-change-password-field`. Required parent: `plasmic-commerce-ep-account-change-password-form-provider`.
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `name` | `"currentPassword" \| "newPassword" \| "confirmPassword"` | `"currentPassword"` | Which value this input edits |
+| `label` | `string` | Current password, New password, or Confirm password | Optional label |
+
+All three are password inputs. Autocomplete is `current-password` for `currentPassword` and `new-password` for the other two. The field is read-only in the Studio canvas and while `status` is `submitting`. It does not publish its value.
+
+Example, inside the authenticated gate:
+
+1. EP Account Change Password Form Provider.
+2. Three fields, named `currentPassword`, `newPassword`, and `confirmPassword`.
+3. A native button whose click action is that provider's Submit action.
+4. Native text bound to `$ctx.accountChangePasswordFormData.error?.message`. Bind `$ctx.accountChangePasswordFormData.status` where the page should show `submitted`.

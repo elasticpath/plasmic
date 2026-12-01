@@ -158,6 +158,57 @@ identity.updateMember({ email: "ada@example.com" });
 // @ts-expect-error the server chooses the member; the browser sends no id
 identity.updateMember({ memberId: "member-1" });
 
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+});
+// @ts-expect-error both passwords are required
+identity.changePassword({ currentPassword: "old-secret" });
+// @ts-expect-error both passwords are required
+identity.changePassword({ newPassword: "new-secret" });
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error the server derives the username
+  username: "buyer",
+});
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the member
+  memberId: "member-1",
+});
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the account
+  accountId: "acct-1",
+});
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the password profile
+  passwordProfileId: "profile-1",
+});
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the password-profile record
+  passwordProfileInfoId: "record-1",
+});
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error tokens stay on the server
+  token: "secret",
+});
+identity.changePassword({
+  currentPassword: "old-secret",
+  newPassword: "new-secret",
+  // @ts-expect-error confirmation is checked in the browser and is not sent
+  confirmPassword: "new-secret",
+});
+
 // Deselecting is passing null, not omitting the field.
 identity.selectAccount({ accountId: "acct-1" });
 identity.selectAccount({ accountId: null });
