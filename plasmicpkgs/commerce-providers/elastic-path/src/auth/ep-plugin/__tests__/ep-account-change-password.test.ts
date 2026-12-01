@@ -391,6 +391,27 @@ async function replaceCachedSession(
   return jar.join("; ");
 }
 
+/**
+ * The route must not write a session cookie. `returnedCookies` is the jar
+ * after applying this response's Set-Cookie headers, so it changes when the
+ * route replaces the session. This does not speak to Elastic Path token
+ * lifetime after a password change.
+ */
+async function expectSessionCookieUntouched(
+  requestCookies: string,
+  res: Response,
+  returnedCookies: string,
+  before: { epMemberId: string; epAccessToken: string; epAccount: unknown }
+) {
+  expect(setCookieValues(res)).toEqual([]);
+  expect(returnedCookies).toBe(requestCookies);
+  const after = await sessionOf(returnedCookies);
+  expect(after.epMemberId).toBe(before.epMemberId);
+  expect(after.epAccessToken).toBe(before.epAccessToken);
+  expect(after.epAccount).toEqual(before.epAccount);
+  expect(JSON.stringify(after)).not.toContain(VERIFICATION_TOKEN);
+}
+
 async function changePassword(auth: any, cookies: string, body: unknown) {
   const res = await auth.api.epAccountChangePassword({
     body,
@@ -578,6 +599,28 @@ describe("changing the signed-in member's password", () => {
         id: RECORD_ID,
         type: "user_authentication_password_profile_info",
         password: " next ",
+      },
+    });
+  });
+
+  it("accepts a password of only spaces and does not trim it", async () => {
+    const auth = buildAuth();
+    store.accounts = [ACCOUNTS[0]];
+    const cookies = await signedIn(auth);
+    resetCalls();
+    const { res } = await changePassword(auth, cookies, {
+      currentPassword: "   ",
+      newPassword: "  ",
+    });
+    expect(res.status).toBe(200);
+    expect(verifyCalls[0].body).toMatchObject({
+      data: { password: "   ", username: USERNAME },
+    });
+    expect(updateCalls[0].body).toEqual({
+      data: {
+        id: RECORD_ID,
+        type: "user_authentication_password_profile_info",
+        password: "  ",
       },
     });
   });
@@ -804,7 +847,11 @@ describe("changing the signed-in member's password", () => {
     };
     resetCalls();
     const before = await sessionOf(cookies);
-    const { res, body } = await changePassword(auth, cookies, passwords());
+    const { res, cookies: returned, body } = await changePassword(
+      auth,
+      cookies,
+      passwords()
+    );
     expect(res.status).toBe(401);
     expect(body).toEqual({
       error: "current_password_invalid",
@@ -812,13 +859,9 @@ describe("changing the signed-in member's password", () => {
       message: CURRENT_INVALID,
     });
     expect(JSON.stringify(body)).not.toContain(USERNAME);
+    expect(JSON.stringify(body)).not.toContain(VERIFICATION_TOKEN);
     expect(updateCalls).toEqual([]);
-    expect(setCookieValues(res)).toEqual([]);
-    expect(await sessionOf(cookies)).toMatchObject({
-      epMemberId: before.epMemberId,
-      epAccessToken: before.epAccessToken,
-      epAccount: before.epAccount,
-    });
+    await expectSessionCookieUntouched(cookies, res, returned, before);
   });
 
   it.each([
@@ -918,7 +961,11 @@ describe("changing the signed-in member's password", () => {
     };
     resetCalls();
     const before = await sessionOf(cookies);
-    const { res, body } = await changePassword(auth, cookies, passwords());
+    const { res, cookies: returned, body } = await changePassword(
+      auth,
+      cookies,
+      passwords()
+    );
     expect(res.status).toBe(400);
     expect(body).toEqual({
       error: "password_rejected",
@@ -927,8 +974,8 @@ describe("changing the signed-in member's password", () => {
     });
     expect(JSON.stringify(body)).not.toContain(detail);
     expect(JSON.stringify(body)).not.toContain(NEW_PASSWORD);
-    expect(setCookieValues(res)).toEqual([]);
-    expect((await sessionOf(cookies)).epAccount).toEqual(before.epAccount);
+    expect(JSON.stringify(body)).not.toContain(VERIFICATION_TOKEN);
+    await expectSessionCookieUntouched(cookies, res, returned, before);
   });
 
   it.each([
@@ -974,17 +1021,18 @@ describe("changing the signed-in member's password", () => {
     consoleError.mockClear();
     consoleLog.mockClear();
     consoleWarn.mockClear();
-    const { res, body } = await changePassword(auth, cookies, passwords());
+    const { res, cookies: returned, body } = await changePassword(
+      auth,
+      cookies,
+      passwords()
+    );
     expect(res.status).toBe(200);
     expect(body).toEqual({});
     expect(JSON.stringify(body)).not.toContain(VERIFICATION_TOKEN);
     expect(JSON.stringify(body)).not.toContain(USERNAME);
     expect(JSON.stringify(body)).not.toContain(NEW_PASSWORD);
-    expect(setCookieValues(res)).toEqual([]);
-    const after = await sessionOf(cookies);
-    expect(after.epMemberId).toBe(before.epMemberId);
-    expect(after.epAccessToken).toBe(before.epAccessToken);
-    expect(after.epAccount).toEqual(before.epAccount);
+    await expectSessionCookieUntouched(cookies, res, returned, before);
+    const after = await sessionOf(returned);
     expect(after.epAccount.token).toBe(accountTokenFor("acct-north"));
     expect(after.epAccount.token).not.toBe(VERIFICATION_TOKEN);
     expect(loggedText()).not.toContain(PASSWORD);

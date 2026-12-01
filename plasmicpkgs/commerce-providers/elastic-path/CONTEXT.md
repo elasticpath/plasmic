@@ -160,14 +160,22 @@ support), user (better-auth's record)
 **Password change**:
 A signed-in account member replacing their password-profile password.
 `identity.changePassword({ currentPassword, newPassword })` posts those two
-strings to `/ep/account/password/change`. The server derives the member, the
-login username, and the password-profile record, checks the current password
-against that username, and requires the returned member id to be the session
-member. The token that check mints is discarded, not stored and not revoked.
-The password update runs only after that check. The shopper session and the
-selected account stay as they were. An account-management token that already
-exists is not revoked. Confirmation is required in the form and is not sent.
-SSO-managed passwords, and any recovery or reset flow, are outside this.
+nonempty, untrimmed strings to `/ep/account/password/change`. The server
+derives the member, the login username, and the password-profile record,
+checks the current password against that username, and requires the returned
+member id to be the session member. This package discards the token that
+check mints. It does not revoke that token at Elastic Path. The password
+update runs only after that check. The shopper session and the selected
+account stay as they were. This package does not revoke previously issued
+account-management tokens. Existing tokens may remain usable following a
+password change; Elastic Path revocation behavior is not guaranteed.
+Confirmation is required in the form and is not sent. A wrong current
+password is `current_password_invalid` with HTTP 401. That 401 does not mean
+the shopper session has expired, and the identity client does not clear it.
+The other refusals are `invalid_input`, `no_session`, `no_account_member`,
+`no_account_credential`, `account_lapsed`, `password_rejected`,
+`password_profile_unavailable`, and `upstream_error`. SSO-managed passwords,
+and any recovery or reset flow, are outside this.
 _Avoid_: logout, session revocation, forgot-password, recovery email
 
 **Selected account**:

@@ -2,6 +2,31 @@
 
 const mockUsePlasmicCanvasContext = jest.fn().mockReturnValue(false);
 const mockAccount = { current: undefined as unknown };
+
+/** Records useState writes after unmount. React 18 does not warn for them. */
+let mockRecordProviderState = false;
+const mockProviderStatePublications: unknown[] = [];
+
+jest.mock("react", () => {
+  const actual = jest.requireActual("react");
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      const tuple = actual.useState(initial);
+      const setState = tuple[1];
+      const recordSetState = (value: unknown) => {
+        if (mockRecordProviderState) {
+          mockProviderStatePublications.push(
+            typeof value === "function" ? value(tuple[0]) : value
+          );
+        }
+        return setState(value);
+      };
+      return [tuple[0], recordSetState];
+    },
+  };
+});
+
 jest.mock("@plasmicapp/host", () => {
   const React = require("react");
   return {
@@ -261,6 +286,8 @@ describe("EP Account Change Password registration", () => {
 describe("EP Account Change Password form", () => {
   beforeEach(() => {
     mockUsePlasmicCanvasContext.mockReturnValue(false);
+    mockRecordProviderState = false;
+    mockProviderStatePublications.length = 0;
   });
 
   it("renders password inputs with the password autocomplete values", () => {
@@ -321,6 +348,21 @@ describe("EP Account Change Password form", () => {
     expect(publishedRaw()).not.toMatch(/next/);
     expect(setItem).not.toHaveBeenCalled();
     setItem.mockRestore();
+  });
+
+  it("submits a whitespace-only password without trimming it", async () => {
+    const { changeCalls } = installFetch();
+    const formRef = React.createRef<PasswordActions>();
+    render(<Form formRef={formRef} />);
+    fill("   ", "  ", "  ");
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(changeCalls()).toHaveLength(1);
+    expect(JSON.parse(String(changeCalls()[0].init.body))).toEqual({
+      currentPassword: "   ",
+      newPassword: "  ",
+    });
   });
 
   it("blocks an empty form and a confirmation mismatch without calling identity", async () => {
@@ -506,7 +548,7 @@ describe("EP Account Change Password form", () => {
     expect(publishedForm().status).toBe("idle");
   });
 
-  it("does not apply a late result after unmount", async () => {
+  it("does not publish form state for a response that arrives after unmount", async () => {
     const { release } = installFetch({ hang: true });
     const formRef = React.createRef<PasswordActions>();
     const { unmount } = render(<Form formRef={formRef} />);
@@ -516,12 +558,33 @@ describe("EP Account Change Password form", () => {
       pending = formRef.current!.submit();
     });
     unmount();
+    mockRecordProviderState = true;
+    mockProviderStatePublications.length = 0;
     await act(async () => {
       release();
       await pending;
     });
-    expect(screen.queryByTestId("data-provider-accountChangePasswordFormData")).toBeNull();
+    expect(mockProviderStatePublications).toEqual([]);
   });
+
+  it.each([undefined, "auto", "idle"])(
+    "does not submit from the canvas when preview state is %s",
+    async (previewState) => {
+      mockUsePlasmicCanvasContext.mockReturnValue(true);
+      const { changeCalls } = installFetch();
+      const formRef = React.createRef<PasswordActions>();
+      render(<Form formRef={formRef} previewState={previewState} />);
+      await act(async () => {
+        await formRef.current!.submit();
+      });
+      expect(changeCalls()).toHaveLength(0);
+      expect(publishedForm()).toEqual({
+        status: "idle",
+        isSubmitting: false,
+        error: null,
+      });
+    }
+  );
 
   it("does not change a password from the canvas, including a forced preview", async () => {
     mockUsePlasmicCanvasContext.mockReturnValue(true);

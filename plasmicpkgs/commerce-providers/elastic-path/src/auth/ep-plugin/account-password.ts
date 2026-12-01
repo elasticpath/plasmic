@@ -280,6 +280,7 @@ export async function updateAccountMemberPassword(input: {
   }
 
   if (!result.response) throw upstream();
+  // Live-tested contract: the password-profile update succeeds only on HTTP 200.
   if (result.response.status === 200) return;
   await result.response.text?.().catch(() => "");
   if (result.response.status === 400 || result.response.status === 422) {
