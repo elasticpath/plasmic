@@ -61,6 +61,10 @@ describe("createEpIdentityClient", () => {
     await client.deleteAccountAddress({ id: "addr-1" });
     await client.updateAccountAddress({ id: "addr-1", city: "Manchester" });
     await client.updateMember({ name: "Ada Lovelace" });
+    await client.changePassword({
+      currentPassword: "old-secret",
+      newPassword: "new-secret",
+    });
 
     expect(stub.calls.map((c) => c.url)).toEqual([
       "/api/ep/get-session",
@@ -81,6 +85,7 @@ describe("createEpIdentityClient", () => {
       "/api/ep/ep/account/addresses/delete",
       "/api/ep/ep/account/addresses/update",
       "/api/ep/ep/account/member/update",
+      "/api/ep/ep/account/password/change",
     ]);
   });
 
@@ -101,6 +106,26 @@ describe("createEpIdentityClient", () => {
 
     expect(stub.calls[0].init.method).toBe("GET");
     expect(stub.calls[0].init.body).toBeUndefined();
+  });
+
+  it("sends the two password fields and nothing else", async () => {
+    const stub = fetchStub(() => json({}));
+    const client = createEpIdentityClient({ fetch: stub.fetch });
+
+    await expect(
+      client.changePassword({
+        currentPassword: "old-secret",
+        newPassword: "new-secret",
+      })
+    ).resolves.toEqual({});
+
+    expect(stub.calls[0].init.method).toBe("POST");
+    expect(stub.calls[0].url).toBe("/api/ep/ep/account/password/change");
+    expect(JSON.parse(stub.calls[0].init.body as string)).toEqual({
+      currentPassword: "old-secret",
+      newPassword: "new-secret",
+    });
+    expect(stub.calls[0].init.credentials).toBe("include");
   });
 
   it("sends the credentials it was given, and nothing else", async () => {

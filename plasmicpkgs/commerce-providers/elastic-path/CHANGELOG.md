@@ -402,6 +402,34 @@ optional **Location** after **Quantity**. On a multi-location store, a product
 stocked only at named locations was refused with `insufficient_stock`
 without it. Existing bindings are unchanged.
 
+`identity.changePassword({ currentPassword, newPassword })` and
+`POST /ep/account/password/change` change the signed-in member's
+password-profile password. The browser sends only those two non-empty,
+untrimmed strings. The server reads the username from that member's
+password-profile record, verifies the current password, and requires the
+returned member id to match the session. This package discards the token
+that verification mints. It does not revoke that token at Elastic Path. The
+update runs only after that check, and only an HTTP 200 from Elastic Path is
+success. The public body is `{}`. The shopper session and selected account
+stay as they were. This package does not revoke previously issued
+account-management tokens. Existing tokens may remain usable following a
+password change; Elastic Path revocation behavior is not guaranteed. Refusals
+are `invalid_input`, `no_session`, `no_account_member`,
+`no_account_credential`, `account_lapsed`, `current_password_invalid`,
+`password_rejected`, `password_profile_unavailable`, and `upstream_error`.
+`current_password_invalid` is HTTP 401 for a wrong current password, or a
+verification that names another member. It does not mean the shopper session
+has expired, and the route does not clear that session. SSO-managed passwords
+and password recovery are out of scope. Serve the route over HTTPS and
+rate-limit verification at the gateway. `EP Account Change Password Form
+Provider` (parent: EP Account Provider) and `EP Account Change Password
+Field` (parent: that form) publish `$ctx.accountChangePasswordFormData`
+(`status`, `isSubmitting`, `error`). The field name is `currentPassword`,
+`newPassword`, or `confirmPassword`. Confirmation is required even when the
+confirm field is omitted, and it is not sent. A native button calls the
+form's Submit action. The canvas does not change a password. Preview State
+can force idle, submitting, submitted, error, or a confirmation mismatch.
+
 `identity.updateMember({ name?, email? })` updates the signed-in account
 member's profile. The browser may send only a trimmed, non-empty `name`
 and/or `email`. The server writes those fields to the member's user

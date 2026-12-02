@@ -48,6 +48,30 @@ export type AccountAddressFieldName = "name" | "first_name" | "last_name" | "com
 export type AccountAddressPreviewState = "auto" | "withAddresses" | "empty" | "loading" | "error" | "noSelectedAccount" | "lapsed";
 
 // @public (undocumented)
+export interface AccountChangePasswordFormData {
+    // (undocumented)
+    error: AccountChangePasswordFormError | null;
+    // (undocumented)
+    isSubmitting: boolean;
+    // (undocumented)
+    status: AccountChangePasswordFormStatus;
+}
+
+// @public (undocumented)
+export interface AccountChangePasswordFormError {
+    // (undocumented)
+    code: string;
+    // (undocumented)
+    message: string;
+}
+
+// @public (undocumented)
+export type AccountChangePasswordFormStatus = "idle" | "submitting" | "submitted" | "error";
+
+// @public (undocumented)
+export type AccountChangePasswordPreviewState = "auto" | "idle" | "submitting" | "submitted" | "error" | "confirmMismatch";
+
+// @public (undocumented)
 export type AccountContext = {
     state: AccountState;
     accountMember: AccountMember | null;
@@ -687,6 +711,29 @@ export interface EpAccountAddressUpdateRequest {
     // (undocumented)
     region?: string;
 }
+
+// @public (undocumented)
+export function EPAccountChangePasswordField(props: EPAccountChangePasswordFieldProps): React_2.JSX.Element | null;
+
+// @public (undocumented)
+export const epAccountChangePasswordFieldMeta: CodeComponentMeta<EPAccountChangePasswordFieldProps>;
+
+// @public (undocumented)
+export const EPAccountChangePasswordFormProvider: React_2.ForwardRefExoticComponent<EPAccountChangePasswordFormProviderProps & React_2.RefAttributes<EPAccountChangePasswordFormProviderActions>>;
+
+// @public (undocumented)
+export const epAccountChangePasswordFormProviderMeta: CodeComponentMeta<EPAccountChangePasswordFormProviderProps>;
+
+// @public
+export interface EpAccountChangePasswordRequest {
+    // (undocumented)
+    currentPassword: string;
+    // (undocumented)
+    newPassword: string;
+}
+
+// @public
+export type EpAccountChangePasswordResult = Record<string, never>;
 
 // @public (undocumented)
 export function EPAccountField(props: EPAccountFieldProps): React_2.JSX.Element | null;
@@ -1445,6 +1492,11 @@ export interface EpIdentityOperations {
         response: EpAccountOrderResult;
     };
     // (undocumented)
+    changePassword: {
+        request: EpAccountChangePasswordRequest;
+        response: EpAccountChangePasswordResult;
+    };
+    // (undocumented)
     createAccountAddress: {
         request: EpAccountAddressCreateRequest;
         response: EpAccountAddress;
@@ -2146,6 +2198,12 @@ export function registerEPAccountAddressList(loader?: Registerable, customMeta?:
 
 // @public (undocumented)
 export function registerEPAccountAddressProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountAddressProviderProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountChangePasswordField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountChangePasswordFieldProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountChangePasswordFormProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountChangePasswordFormProviderProps>): void;
 
 // @public (undocumented)
 export function registerEPAccountField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountFieldProps>): void;

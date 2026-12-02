@@ -34,6 +34,22 @@ export {
   epAccountProfileFieldMeta,
 } from "./EPAccountProfileField";
 export {
+  EPAccountChangePasswordFormProvider,
+  registerEPAccountChangePasswordFormProvider,
+  epAccountChangePasswordFormProviderMeta,
+} from "./EPAccountChangePasswordFormProvider";
+export type {
+  AccountChangePasswordFormData,
+  AccountChangePasswordFormError,
+  AccountChangePasswordFormStatus,
+  AccountChangePasswordPreviewState,
+} from "./EPAccountChangePasswordFormProvider";
+export {
+  EPAccountChangePasswordField,
+  registerEPAccountChangePasswordField,
+  epAccountChangePasswordFieldMeta,
+} from "./EPAccountChangePasswordField";
+export {
   EPAccountGate,
   registerEPAccountGate,
   epAccountGateMeta,

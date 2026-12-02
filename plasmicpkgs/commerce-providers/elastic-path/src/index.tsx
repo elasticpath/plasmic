@@ -81,6 +81,8 @@ import { registerEPAccountRegistrationFormProvider } from "./account/EPAccountRe
 import { registerEPAccountRegistrationField } from "./account/EPAccountRegistrationField";
 import { registerEPAccountProfileFormProvider } from "./account/EPAccountProfileFormProvider";
 import { registerEPAccountProfileField } from "./account/EPAccountProfileField";
+import { registerEPAccountChangePasswordFormProvider } from "./account/EPAccountChangePasswordFormProvider";
+import { registerEPAccountChangePasswordField } from "./account/EPAccountChangePasswordField";
 import { registerEPAccountAddressField } from "./account/EPAccountAddressField";
 import { registerEPAccountAddressList } from "./account/EPAccountAddressList";
 import { registerEPAccountAddressProvider } from "./account/EPAccountAddressProvider";
@@ -283,6 +285,8 @@ export function registerAll(loader?: Registerable) {
   registerEPAccountRegistrationFormProvider(loader);
   registerEPAccountProfileField(loader);
   registerEPAccountProfileFormProvider(loader);
+  registerEPAccountChangePasswordField(loader);
+  registerEPAccountChangePasswordFormProvider(loader);
   registerEPAccountAddressField(loader);
   registerEPAccountAddressList(loader);
   registerEPAccountAddressProvider(loader);
