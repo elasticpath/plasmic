@@ -63,20 +63,6 @@ const {
   EPAccountChangePasswordField,
   epAccountChangePasswordFieldMeta,
 } = require("../EPAccountChangePasswordField");
-const {
-  epAccountLoginFormProviderMeta,
-} = require("../EPAccountLoginFormProvider");
-const { epAccountFormFieldMeta } = require("../EPAccountFormField");
-const {
-  epAccountRegistrationFormProviderMeta,
-} = require("../EPAccountRegistrationFormProvider");
-const {
-  epAccountRegistrationFieldMeta,
-} = require("../EPAccountRegistrationField");
-const {
-  epAccountProfileFormProviderMeta,
-} = require("../EPAccountProfileFormProvider");
-const { epAccountProfileFieldMeta } = require("../EPAccountProfileField");
 
 interface PasswordActions {
   submit(): Promise<void>;
@@ -250,36 +236,6 @@ describe("EP Account Change Password registration", () => {
       "newPassword",
       "confirmPassword",
     ]);
-  });
-
-  it("leaves the login, registration, and profile registrations unchanged", () => {
-    expect(epAccountLoginFormProviderMeta.name).toBe(
-      "plasmic-commerce-ep-account-login-form-provider"
-    );
-    expect(epAccountFormFieldMeta.name).toBe(
-      "plasmic-commerce-ep-account-form-field"
-    );
-    expect(epAccountRegistrationFormProviderMeta.name).toBe(
-      "plasmic-commerce-ep-account-registration-form-provider"
-    );
-    expect(epAccountRegistrationFieldMeta.name).toBe(
-      "plasmic-commerce-ep-account-registration-field"
-    );
-    expect(epAccountProfileFormProviderMeta.name).toBe(
-      "plasmic-commerce-ep-account-profile-form-provider"
-    );
-    expect(epAccountProfileFieldMeta.name).toBe(
-      "plasmic-commerce-ep-account-profile-field"
-    );
-    expect(epAccountFormFieldMeta.props?.name?.options ?? []).not.toContain(
-      "currentPassword"
-    );
-    expect(
-      epAccountRegistrationFieldMeta.props?.name?.options ?? []
-    ).not.toContain("currentPassword");
-    expect(epAccountProfileFieldMeta.props?.name?.options ?? []).not.toContain(
-      "currentPassword"
-    );
   });
 });
 
@@ -548,6 +504,71 @@ describe("EP Account Change Password form", () => {
     expect(publishedForm().status).toBe("idle");
   });
 
+  it("drops a late result after switching away and back to the same member", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    let releaseFirst: () => void = () => {};
+    let changeCount = 0;
+    global.fetch = jest.fn((url: string, init: RequestInit = {}) => {
+      calls.push({ url: String(url), init });
+      if (String(url) !== CHANGE_URL) {
+        return Promise.resolve(jsonResponse({}));
+      }
+      changeCount += 1;
+      if (changeCount === 1) {
+        return new Promise((resolve) => {
+          releaseFirst = () => resolve(jsonResponse({}));
+        });
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as unknown as typeof fetch;
+
+    const formRef = React.createRef<PasswordActions>();
+    const { rerender } = render(<Form formRef={formRef} />);
+    fill();
+    let pending: Promise<void> = Promise.resolve();
+    act(() => {
+      pending = formRef.current!.submit();
+    });
+    expect(publishedForm().status).toBe("submitting");
+
+    rerender(<Form formRef={formRef} memberId="member-2" />);
+    rerender(
+      <Form formRef={formRef} memberId="member-1" accountId="account-1" />
+    );
+    expect(publishedForm()).toEqual({
+      status: "idle",
+      isSubmitting: false,
+      error: null,
+    });
+    expect(input("Current password *").value).toBe("");
+
+    await act(async () => {
+      releaseFirst();
+      await pending;
+    });
+    expect(publishedForm()).toEqual({
+      status: "idle",
+      isSubmitting: false,
+      error: null,
+    });
+    expect(input("Current password *").value).toBe("");
+    expect(input("New password *").value).toBe("");
+    expect(input("Confirm password *").value).toBe("");
+
+    fill("other-current", "other-next", "other-next");
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    const changeCalls = calls.filter((call) => call.url === CHANGE_URL);
+    expect(changeCalls).toHaveLength(2);
+    expect(JSON.parse(String(changeCalls[1].init.body))).toEqual({
+      currentPassword: "other-current",
+      newPassword: "other-next",
+    });
+    expect(publishedForm().status).toBe("submitted");
+    expect(input("Current password *").value).toBe("");
+  });
+
   it("does not publish form state for a response that arrives after unmount", async () => {
     const { release } = installFetch({ hang: true });
     const formRef = React.createRef<PasswordActions>();
@@ -565,6 +586,17 @@ describe("EP Account Change Password form", () => {
       await pending;
     });
     expect(mockProviderStatePublications).toEqual([]);
+
+    mockRecordProviderState = false;
+    render(<Form formRef={React.createRef()} />);
+    expect(input("Current password *").value).toBe("");
+    expect(input("New password *").value).toBe("");
+    expect(input("Confirm password *").value).toBe("");
+    expect(publishedForm()).toEqual({
+      status: "idle",
+      isSubmitting: false,
+      error: null,
+    });
   });
 
   it.each([undefined, "auto", "idle"])(

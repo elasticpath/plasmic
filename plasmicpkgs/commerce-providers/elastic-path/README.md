@@ -743,7 +743,13 @@ not revoke that token at Elastic Path. Only then does it update the password.
 Success is `{}`. The shopper session and selected organisation stay as they
 were. This package does not revoke previously issued account-management
 tokens. Existing tokens may remain usable following a password change; Elastic
-Path revocation behavior is not guaranteed.
+Path revocation behavior is not guaranteed. The store's account-member
+self-management setting must permit the member to update their authentication
+information. Successful integration testing used
+`account_member_self_management=update_only`. That value is not the only
+setting this package can work with. If the setting does not permit the
+update, Elastic Path rejects the password-profile write, and this route
+reports that rejection using the statuses below.
 
 The refusals are fixed text. They do not include Elastic Path's error body,
 usernames, or tokens:
@@ -756,7 +762,10 @@ usernames, or tokens:
 - `current_password_invalid` (401) — the current password is wrong, or
   verification names a different member. This 401 does not mean the shopper
   session has expired, and the route does not clear it.
-- `password_rejected` (400) — Elastic Path rejected the new password.
+- `password_rejected` (400) — the password-profile update returned HTTP 400
+  or 422. That is reported as a rejected new password, including when Elastic
+  Path's rejection is not a password-policy decision. Any other update status
+  is `upstream_error`.
 - `password_profile_unavailable` (502) — there is no single usable
   password-profile record, including an SSO-only member.
 - `upstream_error` (502) — any other failure, including a verification

@@ -59,8 +59,6 @@ export interface AccountChangePasswordFormContextValue {
   status: AccountChangePasswordFormStatus;
   error: AccountChangePasswordFormError | null;
   setField(name: PasswordField, value: string): void;
-  registerField(name: PasswordField): void;
-  unregisterField(name: PasswordField): void;
   submit(): Promise<void>;
 }
 
@@ -82,8 +80,6 @@ const NOOP_FORM: AccountChangePasswordFormContextValue = {
   status: "idle",
   error: null,
   setField: () => {},
-  registerField: () => {},
-  unregisterField: () => {},
   submit: async () => {},
 };
 
@@ -149,7 +145,6 @@ export const EPAccountChangePasswordFormProvider = React.forwardRef<
   const mountedRef = useRef(true);
   const scopeRef = useRef<string | null>(null);
   const generationRef = useRef(0);
-  const registry = useRef<Set<PasswordField>>(new Set());
 
   if (scopeRef.current !== scopeKey) {
     scopeRef.current = scopeKey;
@@ -169,14 +164,6 @@ export const EPAccountChangePasswordFormProvider = React.forwardRef<
     return () => {
       mountedRef.current = false;
     };
-  }, []);
-
-  const registerField = useCallback((name: PasswordField) => {
-    registry.current.add(name);
-  }, []);
-
-  const unregisterField = useCallback((name: PasswordField) => {
-    registry.current.delete(name);
   }, []);
 
   const setField = useCallback((name: PasswordField, value: string) => {
@@ -253,11 +240,9 @@ export const EPAccountChangePasswordFormProvider = React.forwardRef<
       status,
       error,
       setField,
-      registerField,
-      unregisterField,
       submit,
     }),
-    [values, errors, status, error, setField, registerField, unregisterField, submit]
+    [values, errors, status, error, setField, submit]
   );
 
   const canvasPreview = inEditor && preview !== "auto" && preview !== "idle";

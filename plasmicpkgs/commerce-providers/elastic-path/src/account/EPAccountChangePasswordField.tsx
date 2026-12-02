@@ -7,7 +7,7 @@ import { usePlasmicCanvasContext } from "@plasmicapp/host";
 import registerComponent, {
   CodeComponentMeta,
 } from "@plasmicapp/host/registerComponent";
-import React, { useEffect } from "react";
+import React from "react";
 import { Registerable } from "../registerable";
 import { useAccountChangePasswordForm } from "./EPAccountChangePasswordFormProvider";
 
@@ -49,14 +49,6 @@ export function EPAccountChangePasswordField(
   const form = useAccountChangePasswordForm();
   const id = `ep-account-change-password-${name}`;
 
-  useEffect(() => {
-    if (!isPasswordFieldName(name)) return;
-    form.registerField(name);
-    return () => form.unregisterField(name);
-    // register/unregister are stable; re-run only when the field identity changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name]);
-
   if (!isPasswordFieldName(name)) return null;
 
   const value = form.values[name] ?? "";
@@ -97,7 +89,7 @@ export const epAccountChangePasswordFieldMeta: CodeComponentMeta<EPAccountChange
     name: "plasmic-commerce-ep-account-change-password-field",
     displayName: "EP Account Change Password Field",
     description:
-      "Current, new, or confirm-password input for the EP Account Change Password Form Provider. Registers with that form and renders its validation error. Read-only in the Studio canvas and while the password change is submitting. Does not publish the value.",
+      "Current, new, or confirm-password input for the EP Account Change Password Form Provider. Renders its validation error. Read-only in the Studio canvas and while the password change is submitting. Does not publish the value.",
     props: {
       name: {
         type: "choice",
