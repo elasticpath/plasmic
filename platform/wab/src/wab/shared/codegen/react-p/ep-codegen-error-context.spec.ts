@@ -108,6 +108,23 @@ describe("withCodegenErrorContext", () => {
     );
   });
 
+  it("rethrows the same Error object, with the project and component added to its message", () => {
+    const original = new TypeError("bad value");
+    let thrown: unknown;
+    try {
+      withCodegenErrorContext("p1", { name: "Card", uuid: "c1" }, () => {
+        throw original;
+      });
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBe(original);
+    expect(original.message).toBe(
+      'Codegen failed for component "Card" (c1) in project p1: bad value'
+    );
+  });
+
   it("rethrows a thrown value that is not an Error unchanged", () => {
     let thrown: unknown;
     try {
