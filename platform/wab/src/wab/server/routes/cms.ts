@@ -1,7 +1,7 @@
-import { toOpaque } from "@/wab/commons/types";
+import { apiAuth } from "@/wab/server/auth/routes";
 import { CmsRow } from "@/wab/server/entities/Entities";
 import { makeApiDatabase } from "@/wab/server/routes/cmse";
-import { userDbMgr } from "@/wab/server/routes/util";
+import { transactionalHandler, userDbMgr } from "@/wab/server/routes/util";
 import {
   CmsRowCache,
   CmsTableCache,
@@ -13,21 +13,14 @@ import {
   projectCmsData,
   RootSelection,
 } from "@/wab/server/util/cms-util";
-import { publicCmsReadsContract } from "@/wab/shared/api/cms";
 import {
-  ApiCmsTable,
-  CmsDatabaseId,
-  CmsRowId,
-  CmsTableId,
-  CmsTableSchema,
-} from "@/wab/shared/ApiSchema";
-import {
-  ensure,
-  multimap,
-  notNil,
-  setMultimap,
-  unexpected,
-} from "@/wab/shared/common";
+  PublicApiCmsWriteRow,
+  publicCmsReadsContract,
+  publicCmsWritesContract,
+} from "@/wab/shared/api/cms";
+import { BadRequestError } from "@/wab/shared/ApiErrors/errors";
+import { CmsRowId, CmsTableId, CmsTableSchema } from "@/wab/shared/ApiSchema";
+import { isNonNil, multimap, setMultimap, unexpected } from "@/wab/shared/common";
 import { initServer } from "@ts-rest/express";
 import { NextFunction } from "express";
 import { Request, Response } from "express-serve-static-core";
@@ -52,6 +45,7 @@ export const publicCmsReadsServer = s.router(publicCmsReadsContract, {
     const templateError = unresolvedTemplateError(params.tableIdentifier);
     if (templateError) {return templateError;}
     const dbMgr = userDbMgr(req);
+<<<<<<< HEAD
     const useDraft = query.draft === "1";
     const table = await dbMgr.getCmsTableByIdentifier(
       params.dbId,
@@ -59,10 +53,21 @@ export const publicCmsReadsServer = s.router(publicCmsReadsContract, {
       useDraft ? "content" : "viewer"
     );
 
+=======
+>>>>>>> upstream/master
     const cmsQuery = query.q || {};
     const locale = fixLocale(query.locale ?? "");
     const queryOpts = { useDraft };
+<<<<<<< HEAD
     const rows = await dbMgr.queryCmsRowsForTable(table, cmsQuery, queryOpts);
+=======
+    const { table, rows } = await dbMgr.queryCmsRowsByIdentifier(
+      params.dbId,
+      params.tableIdentifier,
+      cmsQuery,
+      queryOpts,
+    );
+>>>>>>> upstream/master
 
     const rowCache = new CmsRowCache(dbMgr, queryOpts);
     rowCache.fill(table.id, rows);
@@ -82,26 +87,26 @@ export const publicCmsReadsServer = s.router(publicCmsReadsContract, {
     const selectionTree = await makeSelectionTree(
       tableCache,
       table,
-      fieldPaths
+      fieldPaths,
     );
 
     // Resolve refs recursively, storing them in rowCache
     const resolveNested = async (
       prevRowIds: Set<CmsRowId>,
-      selection: RootSelection
+      selection: RootSelection,
     ): Promise<void> => {
       // Get previous row data, only projecting selected ref fields
       const refsOnlySelection: RootSelection = {
         table: selection.table,
         fields: new Map(
           [...selection.fields.entries()].filter(
-            ([_fieldPath, fieldSelection]) => fieldSelection.type === "ref"
-          )
+            ([_fieldPath, fieldSelection]) => fieldSelection.type === "ref",
+          ),
         ),
       };
       const prevRowDatas = [...prevRowIds]
         .map((rowId) => rowCache.getCached(selection.table.id, rowId))
-        .filter(notNil)
+        .filter(isNonNil)
         .map((row) => projectCmsData(row, locale, useDraft, refsOnlySelection));
       if (prevRowDatas.length === 0) {
         return;
@@ -161,6 +166,7 @@ export const publicCmsReadsServer = s.router(publicCmsReadsContract, {
     const templateError = unresolvedTemplateError(params.tableIdentifier);
     if (templateError) {return templateError;}
     const dbMgr = userDbMgr(req);
+<<<<<<< HEAD
     const useDraft = query.draft === "1";
     const table = await dbMgr.getCmsTableByIdentifier(
       params.dbId,
@@ -170,6 +176,16 @@ export const publicCmsReadsServer = s.router(publicCmsReadsContract, {
 
     const cmsQuery = query.q || {};
     const count = await dbMgr.countCmsRowsForTable(table, cmsQuery, { useDraft });
+=======
+    const cmsQuery = query.q || {};
+    const useDraft = query.draft === "1";
+    const count = await dbMgr.countCmsRowsByIdentifier(
+      params.dbId,
+      params.tableIdentifier,
+      cmsQuery,
+      { useDraft },
+    );
+>>>>>>> upstream/master
     return {
       status: 200,
       body: {
@@ -188,41 +204,11 @@ export const publicCmsReadsServer = s.router(publicCmsReadsContract, {
   },
 });
 
-export async function upsertDatabaseTables(req: Request, res: Response) {
-  const databaseId: CmsDatabaseId = toOpaque(req.params.dbId);
-  const deleteUnspecified = req.body.deleteUnspecified as boolean;
-  const tables: ApiCmsTable[] = req.body.tables;
-  const mgr = userDbMgr(req);
-  const existingTables = await mgr.listCmsTables(databaseId);
-  if (deleteUnspecified) {
-    const toDrop = differenceBy(existingTables, tables, (t) => t.identifier);
-    for (const table of toDrop) {
-      await mgr.deleteCmsTable(table.id);
-    }
-  }
-  for (const table of tables) {
-    const existingTable = existingTables.find(
-      (t) => t.identifier === table.identifier
-    );
-    if (existingTable) {
-      await mgr.updateCmsTable(existingTable.id, table);
-    } else {
-      await mgr.createCmsTable({
-        ...table,
-        databaseId,
-      });
-    }
-  }
-
-  const updatedDb = await mgr.getCmsDatabaseById(databaseId as CmsDatabaseId);
-  res.json(await makeApiDatabase(mgr, updatedDb));
-}
-
 function toWriteApiCmsRow(
   row: CmsRow,
   tableSchema: CmsTableSchema,
-  locales?: string[]
-) {
+  locales?: string[],
+): PublicApiCmsWriteRow {
   return {
     id: row.id,
     tableId: row.tableId,
@@ -234,39 +220,98 @@ function toWriteApiCmsRow(
   };
 }
 
-export async function publicPublishRow(req: Request, res: Response) {
-  const mgr = userDbMgr(req);
-  const row = await mgr.publishCmsRow(req.params.rowId as CmsRowId);
-  const table = await mgr.getCmsTableById(row.tableId);
-  const db = await mgr.getCmsDatabaseById(table.databaseId);
-  req.analytics.track("Publish cms row", {
-    rowId: row.id as CmsRowId,
-    tableId: row.tableId,
-    tableName: table.name,
-    databaseId: table.databaseId,
-  });
-  res.json(toWriteApiCmsRow(row, table.schema, db.extraData.locales));
+function shouldPublish(query: { publish?: string }) {
+  return query.publish === "1";
 }
 
-export async function publicDeleteRow(req: Request, res: Response) {
-  const mgr = userDbMgr(req);
-  const row = await mgr.getCmsRowById(req.params.rowId as CmsRowId);
-  req.analytics.track("Delete cms row", {
-    rowId: row.id as CmsRowId,
-    tableId: row.tableId,
-    tableName: row.table?.name,
-    databaseId: row.table?.databaseId,
-  });
-  await mgr.deleteCmsRow(req.params.rowId as CmsRowId);
-  res.json({});
-}
+export const publicCmsWritesServer = s.router(publicCmsWritesContract, {
+  upsertDatabaseTables: {
+    middleware: [apiAuth],
+    handler: transactionalHandler(async ({ req, params, body }) => {
+      const databaseId = params.dbId;
+      const { deleteUnspecified, tables } = body;
+      const mgr = userDbMgr(req);
+      const existingTables = await mgr.listCmsTables(databaseId);
+      if (deleteUnspecified) {
+        const toDrop = differenceBy(
+          existingTables,
+          tables,
+          (t) => t.identifier,
+        );
+        for (const table of toDrop) {
+          await mgr.deleteCmsTable(table.id);
+        }
+      }
+      for (const table of tables) {
+        const existingTable = existingTables.find(
+          (t) => t.identifier === table.identifier,
+        );
+        if (existingTable) {
+          await mgr.updateCmsTable(existingTable.id, table);
+        } else {
+          const { name } = table;
+          if (!name) {
+            throw new BadRequestError(
+              `Table "${table.identifier}" must have a name to be created`,
+            );
+          }
+          await mgr.createCmsTable({
+            ...table,
+            name,
+            databaseId,
+          });
+        }
+      }
 
-export async function publicUpdateRow(req: Request, res: Response) {
-  const mgr = userDbMgr(req);
-  const row = await mgr.getCmsRowById(req.params.rowId as CmsRowId);
-  const table = await mgr.getCmsTableById(row.tableId);
-  const db = await mgr.getCmsDatabaseById(table.databaseId);
+      const updatedDb = await mgr.getCmsDatabaseById(databaseId);
+      return { status: 200, body: await makeApiDatabase(mgr, updatedDb) };
+    }),
+  },
+  createRows: transactionalHandler(async ({ req, params, query, body }) => {
+    const mgr = userDbMgr(req);
+    const table = await mgr.getCmsTableByIdentifier(
+      params.dbId,
+      params.tableIdentifier,
+    );
+    const db = await mgr.getCmsDatabaseById(params.dbId);
+    const fieldMeta = makeFieldMetaMap(table.schema);
+    const rows = await mgr.createCmsRows(
+      table.id,
+      body.rows.map((row) => {
+        const normalizedData = normalizeCmsData(
+          row.data,
+          fieldMeta,
+          db.extraData.locales,
+        );
+        return shouldPublish(query)
+          ? { data: normalizedData, identifier: row.identifier }
+          : { draftData: normalizedData, identifier: row.identifier };
+      }),
+    );
+    rows.forEach((row) => {
+      req.analytics.track("Create cms row", {
+        rowId: row.id,
+        tableId: row.tableId,
+        tableName: table.name,
+        databaseId: table.databaseId,
+      });
+    });
+    return {
+      status: 200,
+      body: {
+        rows: rows.map((row) =>
+          toWriteApiCmsRow(row, table.schema, db.extraData.locales),
+        ),
+      },
+    };
+  }),
+  updateRow: transactionalHandler(async ({ req, params, query, body }) => {
+    const mgr = userDbMgr(req);
+    const row = await mgr.getCmsRowById(params.rowId);
+    const table = await mgr.getCmsTableById(row.tableId);
+    const db = await mgr.getCmsDatabaseById(table.databaseId);
 
+<<<<<<< HEAD
   let updatedRow = await mgr.updateCmsRow(row.id as CmsRowId, {
     identifier: req.body.identifier,
     draftData: normalizeCmsData(
@@ -308,32 +353,60 @@ export async function publicCreateRows(req: Request, res: Response) {
     req.body.rows.map((row) => {
       const normalizedData = normalizeCmsData(
         row.data,
+=======
+    let updatedRow = await mgr.updateCmsRow(row.id, {
+      identifier: body.identifier,
+      draftData: normalizeCmsData(
+        body.data,
+>>>>>>> upstream/master
         makeFieldMetaMap(table.schema),
-        db.extraData.locales
-      );
-      return shouldPublish(req)
-        ? { data: normalizedData, identifier: row.identifier }
-        : { draftData: normalizedData, identifier: row.identifier };
-    })
-  );
-  rows.forEach((row) => {
-    req.analytics.track("Create cms row", {
-      rowId: row.id as CmsRowId,
+        db.extraData.locales,
+      ),
+    });
+    if (shouldPublish(query)) {
+      // Publish the merged draft so earlier edits are included.
+      updatedRow = await mgr.publishCmsRow(row.id);
+    }
+    req.analytics.track("Update cms row", {
+      rowId: row.id,
       tableId: row.tableId,
       tableName: table.name,
       databaseId: table.databaseId,
     });
-  });
-  res.json({
-    rows: rows.map((row) =>
-      toWriteApiCmsRow(row, table.schema, db.extraData.locales)
-    ),
-  });
-}
-
-function shouldPublish(req: Request) {
-  return req.query.publish === "1";
-}
+    return {
+      status: 200,
+      body: toWriteApiCmsRow(updatedRow, table.schema, db.extraData.locales),
+    };
+  }),
+  publishRow: transactionalHandler(async ({ req, params }) => {
+    const mgr = userDbMgr(req);
+    const row = await mgr.publishCmsRow(params.rowId);
+    const table = await mgr.getCmsTableById(row.tableId);
+    const db = await mgr.getCmsDatabaseById(table.databaseId);
+    req.analytics.track("Publish cms row", {
+      rowId: row.id,
+      tableId: row.tableId,
+      tableName: table.name,
+      databaseId: table.databaseId,
+    });
+    return {
+      status: 200,
+      body: toWriteApiCmsRow(row, table.schema, db.extraData.locales),
+    };
+  }),
+  deleteRow: transactionalHandler(async ({ req, params }) => {
+    const mgr = userDbMgr(req);
+    const row = await mgr.getCmsRowById(params.rowId);
+    req.analytics.track("Delete cms row", {
+      rowId: row.id,
+      tableId: row.tableId,
+      tableName: row.table?.name,
+      databaseId: row.table?.databaseId,
+    });
+    await mgr.deleteCmsRow(params.rowId);
+    return { status: 200, body: {} };
+  }),
+});
 
 function fixLocale(locale: string) {
   return locale === "undefined" ? "" : locale;
@@ -342,7 +415,7 @@ function fixLocale(locale: string) {
 export function cachePublicCmsRead(
   req: Request,
   res: Response | null,
-  next: NextFunction
+  next: NextFunction,
 ) {
   // Instruct cloudfront to cache reads for 1 minute for
   // now to avoid huge spikes.  But we make an exception for

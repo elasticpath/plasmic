@@ -1,11 +1,10 @@
 import { GlobalHookCtx } from "@/wab/client/react-global-hook/types";
-import { mkFrameValKeyToContextDataKey } from "@/wab/client/react-global-hook/utils";
 import {
   isPlainObjectPropType,
   maybePropTypeToDisplayName,
   maybePropTypeToRequired,
 } from "@/wab/shared/code-components/code-components";
-import { hackyCast, withoutNils } from "@/wab/shared/common";
+import { hackyCast, isNonNil } from "@/wab/shared/common";
 import { isCodeComponent } from "@/wab/shared/core/components";
 import { InvalidArgMeta, ValidationType } from "@/wab/shared/core/invalid-arg";
 import { isTplComponent } from "@/wab/shared/core/tpls";
@@ -28,12 +27,10 @@ export function validateCodeComponentParams(opts: {
   ) {
     const meta = tplNode.component._meta;
     const ccContextData = frameUid
-      ? globalHookCtx.frameValKeyToContextData.get(
-          mkFrameValKeyToContextDataKey(frameUid, instanceKey)
-        )
+      ? globalHookCtx.frames.get(frameUid)?.contextData.get(instanceKey)
       : undefined;
-    const invalidArgs: InvalidArgMeta[] = withoutNils(
-      tplNode.component.params.map((p) => {
+    const invalidArgs: InvalidArgMeta[] = tplNode.component.params
+      .map((p) => {
         const propType = meta.props[p.variable.name];
         if (!isPlainObjectPropType(propType)) {
           return undefined;
@@ -55,7 +52,7 @@ export function validateCodeComponentParams(opts: {
             valNode.codeComponentProps[p.variable.name],
             valNode.codeComponentProps,
             ccContextData,
-            { path: [p.variable.name] }
+            { path: [p.variable.name] },
           );
           if (res !== true) {
             return {
@@ -68,7 +65,7 @@ export function validateCodeComponentParams(opts: {
         }
         return undefined;
       })
-    );
+      .filter(isNonNil);
     if (invalidArgs.length > 0) {
       valNode.invalidArgs = invalidArgs;
     }

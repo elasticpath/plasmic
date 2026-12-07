@@ -8,7 +8,6 @@ import {
   tuple,
 } from "@/wab/shared/common";
 import { Box, ClientRect, Pt } from "@/wab/shared/geom";
-import * as Immutable from "immutable";
 import $ from "jquery";
 
 export interface NodeAndOffset {
@@ -19,9 +18,12 @@ export interface NodeAndOffset {
 export function range(
   doc: Document,
   start?: NodeAndOffset,
-  end?: NodeAndOffset
+  end?: NodeAndOffset,
 ) {
-  const sel = ensure(doc.getSelection());
+  const sel = ensure(
+    doc.getSelection(),
+    "Expected a document selection to read the current range",
+  );
   if (sel.rangeCount === 0) {
     return null;
   }
@@ -64,14 +66,13 @@ export function* ancestors(x: JQuery, excludeSelf = false) {
  **/
 
 export function* bfs($elt: JQuery, excludeSelf = false) {
-  const q = Immutable.List<[any[], any[]]>().asMutable();
-  q.push(tuple([], [$elt]));
-  while (!q.isEmpty()) {
+  const q: [any[], any[]][] = [tuple([], [$elt])];
+  let qIndex = 0;
+  while (qIndex < q.length) {
     const [stack, xs] = ensure(
-      q.first(),
-      "Nonempty queue must have first element"
+      q[qIndex++],
+      "Nonempty queue must have first element",
     );
-    q.shift();
     for (const x of [...xs]) {
       if (!($elt === x && excludeSelf)) {
         yield x;
@@ -79,8 +80,8 @@ export function* bfs($elt: JQuery, excludeSelf = false) {
       q.push(
         tuple(
           stack.concat([x]),
-          Array.from(x.children()).map((c) => $(c as any))
-        )
+          Array.from(x.children()).map((c) => $(c as any)),
+        ),
       );
     }
   }
@@ -90,29 +91,8 @@ export function tag(x) {
   let left;
   return coalesce(
     maybe(x.get(0).tagName, (x1) => x1.toLowerCase()),
-    () => ""
+    () => "",
   );
-}
-
-// Returns the caret (cursor) position of the specified text field.
-// Return value range is 0-elt.value.length.
-// From <http://stackoverflow.com/questions/2897155/get-cursor-position-within-an-text-input-field>
-export function getCaretPos(doc, elt) {
-  // IE support
-  if (doc.selection) {
-    // Set focus on the element
-    elt.focus();
-    // To get cursor position, get empty selection range
-    const sel = doc.selection.createRange();
-    // Move selection start to 0 position
-    sel.moveStart("character", -elt.value.length);
-    // The caret position is selection length
-    return sel.text.length;
-  } else if (elt.selectionStart || elt.selectionStart === "0") {
-    return elt.selectionStart;
-  } else {
-    throw new Error("cannot get caret pos in input");
-  }
 }
 
 /**
@@ -128,32 +108,6 @@ export function hasLayoutBox(elem: HTMLElement) {
     elem.offsetHeight ||
     elem.getClientRects().length
   );
-}
-
-export const positionedValues = new Set([
-  "absolute",
-  "fixed",
-  "relative",
-  "sticky",
-]);
-
-export const slottedPositionedValues = new Set(["static", "relative"]);
-
-/**
- * Returns a ClientRect but where the offsets are relative to the page and not
- * the viewport.
- */
-export function getRect(elt: Element): ClientRect {
-  const { width, height } = elt.getBoundingClientRect();
-  const { top, left } = ensure($(elt).offset());
-  return {
-    top,
-    left,
-    width,
-    height,
-    bottom: top + height,
-    right: left + width,
-  };
 }
 
 export const isWrappedFlexItem = (elt: Element) => {
@@ -173,7 +127,12 @@ export const isWrappedFlexItem = (elt: Element) => {
  */
 export function getOffsetRectOfHTMLElement(elt: HTMLElement): ClientRect {
   if (isWrappedFlexItem(elt)) {
-    return getOffsetRectOfHTMLElement(ensure(elt.parentElement));
+    return getOffsetRectOfHTMLElement(
+      ensure(
+        elt.parentElement,
+        "Expected a parent wrapper when measuring a wrapped flex item",
+      ),
+    );
   }
   const {
     offsetWidth: width,
@@ -198,11 +157,27 @@ export function getOffsetRectOfHTMLElement(elt: HTMLElement): ClientRect {
   let containerHeight: number | undefined;
 
   if (!offsetParent) {
-    containerWidth = ensure(ensure(elt.parentElement).offsetWidth);
-    containerHeight = ensure(ensure(elt.parentElement).offsetHeight);
+    const parent = ensure(
+      elt.parentElement,
+      "Expected a parent element when measuring without an offset parent",
+    );
+    containerWidth = ensure(
+      parent.offsetWidth,
+      "Expected a parent width to calculate the element's offset",
+    );
+    containerHeight = ensure(
+      parent.offsetHeight,
+      "Expected a parent height to calculate the element's offset",
+    );
   } else {
-    containerWidth = ensure($(ensure(offsetParent)).innerWidth());
-    containerHeight = ensure($(ensure(offsetParent)).innerHeight());
+    containerWidth = ensure(
+      $(offsetParent).innerWidth(),
+      "Expected the offset parent's inner width",
+    );
+    containerHeight = ensure(
+      $(offsetParent).innerHeight(),
+      "Expected the offset parent's inner height",
+    );
   }
 
   const [bottom, right] = [
@@ -219,6 +194,18 @@ export function getOffsetRectOfHTMLElement(elt: HTMLElement): ClientRect {
   };
 }
 
+function borderWidthPx(
+  style: CSSStyleDeclaration,
+  property: `border${"Left" | "Top" | "Right" | "Bottom"}Width`,
+) {
+  return parsePx(
+    ensure(
+      style[property],
+      () => `Expected a computed ${property} when measuring element bounds`,
+    ),
+  );
+}
+
 export function getOffsetRect(elt: Element): ClientRect {
   if (isHTMLElt(elt)) {
     return getOffsetRectOfHTMLElement(elt);
@@ -233,14 +220,16 @@ export function getOffsetRect(elt: Element): ClientRect {
     top:
       (parentBB &&
         parentStyle &&
-        bb.top - parentBB.top - parsePx(ensure(parentStyle.borderLeftWidth))) ??
+        bb.top -
+          parentBB.top -
+          borderWidthPx(parentStyle, "borderLeftWidth")) ??
       0,
     left:
       (parentBB &&
         parentStyle &&
         bb.left -
           parentBB.left -
-          parsePx(ensure(parentStyle.borderTopWidth))) ??
+          borderWidthPx(parentStyle, "borderTopWidth")) ??
       0,
     width: bb.width,
     height: bb.height,
@@ -249,21 +238,26 @@ export function getOffsetRect(elt: Element): ClientRect {
         parentStyle &&
         parentBB.bottom -
           bb.bottom -
-          parsePx(ensure(parentStyle.borderBottomWidth))) ??
+          borderWidthPx(parentStyle, "borderBottomWidth")) ??
       0,
     right:
       (parentBB &&
         parentStyle &&
         parentBB.right -
           bb.right -
-          parsePx(ensure(parentStyle.borderRightWidth))) ??
+          borderWidthPx(parentStyle, "borderRightWidth")) ??
       0,
   };
 }
 
 export function getEffectiveOffsetParent(domElt: Element): Element | null {
   if (isWrappedFlexItem(domElt)) {
-    return getEffectiveOffsetParent(ensure(domElt.parentElement));
+    return getEffectiveOffsetParent(
+      ensure(
+        domElt.parentElement,
+        "Expected a parent wrapper when finding a flex item's offset parent",
+      ),
+    );
   }
   if (isHTMLElt(domElt)) {
     return domElt.offsetParent;
@@ -289,12 +283,12 @@ export function getPaddingRect(elt: HTMLElement): ClientRect {
   const rect = getElementBounds($(elt));
   const sty = getComputedStyle(elt);
   return {
-    top: rect.top + parsePx(ensure(sty.borderTopWidth)),
-    left: rect.left + parsePx(ensure(sty.borderLeftWidth)),
+    top: rect.top + borderWidthPx(sty, "borderTopWidth"),
+    left: rect.left + borderWidthPx(sty, "borderLeftWidth"),
     width: elt.clientWidth,
     height: elt.clientHeight,
-    bottom: rect.top + rect.height - parsePx(ensure(sty.borderBottomWidth)),
-    right: rect.left + rect.width - parsePx(ensure(sty.borderRightWidth)),
+    bottom: rect.top + rect.height - borderWidthPx(sty, "borderBottomWidth"),
+    right: rect.left + rect.width - borderWidthPx(sty, "borderRightWidth"),
   };
 }
 
@@ -325,17 +319,6 @@ export function getElementBoundCssProps(node: HTMLElement) {
   };
 }
 
-export function getMarginRect(node: HTMLElement): DOMRect {
-  const { margin, border } = getElementBoundCssProps(node);
-  const rect = getElementBounds(node);
-  return new DOMRect(
-    rect.left,
-    rect.top,
-    rect.width + margin.left + margin.right + border.left + border.right,
-    rect.height + margin.top + margin.bottom + border.top + border.bottom
-  );
-}
-
 export function getContentOnlyRect(
   elt: JQuery<HTMLElement>,
   opts: {
@@ -343,7 +326,7 @@ export function getContentOnlyRect(
       top: number;
       left: number;
     };
-  } = {}
+  } = {},
 ): DOMRect {
   const node = $(elt).get(0);
   const rect = getElementBounds(elt);
@@ -370,10 +353,31 @@ export function getContentOnlyRect(
 
 export function getBoundingClientRect(...elts: Element[]): ClientRect {
   return ensure(
-    Box.mergeBBs(elts.map((x) => x.getBoundingClientRect()))
+    Box.mergeBBs(elts.map((x) => x.getBoundingClientRect())),
+    "Expected at least one element to calculate a bounding rectangle",
   ).rect();
 }
 
 export function isArrowKey(key: string) {
   return ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key);
+}
+
+/**
+ * Reads the submitted values of a form's named fields as strings, e.g. for a
+ * form `onSubmit` handler: `getFormStringValues(e.currentTarget)`.
+ *
+ * Like `FormData`, this skips disabled fields and unchecked checkboxes/radios.
+ * File inputs are skipped since they are not strings. If multiple fields share
+ * a name, the last one wins.
+ */
+export function getFormStringValues(
+  form: HTMLFormElement,
+): Record<string, string | undefined> {
+  const values: Record<string, string | undefined> = {};
+  new FormData(form).forEach((value, key) => {
+    if (typeof value === "string") {
+      values[key] = value;
+    }
+  });
+  return values;
 }

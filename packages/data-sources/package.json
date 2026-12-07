@@ -1,5 +1,5 @@
 {
-  "version": "1.0.24",
+  "version": "1.0.32",
   "description": "Runtime for executing Plasmic data source queries and mutations in your React app.",
   "homepage": "https://www.plasmic.app",
   "repository": {
@@ -30,7 +30,7 @@
     "build:types": "tsc",
     "build:index": "node ../../build.mjs ./src/index.tsx",
     "test": "vitest run --silent=passed-only",
-    "lint": "eslint",
+    "lint": "oxlint",
     "prepublishOnly": "npm run build",
     "postpublish": "bash ../../scripts/publish-api-doc-model.sh",
     "size": "size-limit",
@@ -43,15 +43,16 @@
     }
   ],
   "devDependencies": {
-    "@types/react": "^18",
+    "@types/react": "catalog:",
+    "jsdom": "28.1.0",
     "react": "^18.3.1",
-    "vite": "8.1.5",
-    "vitest": "4.1.10"
+    "vite": "catalog:",
+    "vitest": "catalog:"
   },
   "dependencies": {
-    "@plasmicapp/data-sources-context": "0.1.25",
-    "@plasmicapp/host": "2.0.15",
-    "@plasmicapp/query": "0.1.87",
+    "@plasmicapp/data-sources-context": "workspace:*",
+    "@plasmicapp/host": "workspace:*",
+    "@plasmicapp/query": "workspace:*",
     "fast-stringify": "^2.0.0"
   },
   "peerDependencies": {

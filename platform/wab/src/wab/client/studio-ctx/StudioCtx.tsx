@@ -1,4 +1,3 @@
-import { LEFT_PANE_INIT_WIDTH } from "@/wab/client/ClientConstants";
 import { DragInsertManager } from "@/wab/client/Dnd";
 import {
   handleError,
@@ -17,7 +16,7 @@ import {
   getProjectReleases,
   listUnpublishedProjectRevisions,
 } from "@/wab/client/api-hooks";
-import { parseProjectLocation, parseRoute } from "@/wab/client/cli-routes";
+import { parseProjectLocation } from "@/wab/client/cli-routes";
 import { ReadableClipboard } from "@/wab/client/clipboard/ReadableClipboard";
 import { WritableClipboard } from "@/wab/client/clipboard/WritableClipboard";
 import { PLASMIC_CLIPBOARD_FORMAT } from "@/wab/client/clipboard/common";
@@ -27,6 +26,7 @@ import {
 } from "@/wab/client/clipboard/local";
 import { paste } from "@/wab/client/clipboard/paste";
 import { syncCodeComponentsAndHandleErrors } from "@/wab/client/code-components/code-components";
+import { BottomPanelState } from "@/wab/client/components/BottomPanelState";
 import {
   showForbiddenError,
   showReloadError,
@@ -76,12 +76,15 @@ import {
 } from "@/wab/client/definitions/insertables";
 import {
   cachedJQSelector,
-  getTextWidth,
   isCanvasIframeEvent,
   scriptExec,
   setElementStyles,
 } from "@/wab/client/dom-utils";
-import { fixupChrome, fixupForChanges } from "@/wab/client/fixes-post-change";
+import {
+  fixupChrome,
+  fixupForChanges,
+  rollbackChanges,
+} from "@/wab/client/fixes-post-change";
 import { FontManager } from "@/wab/client/fonts";
 import {
   getRootSubHostVersion,
@@ -95,7 +98,11 @@ import {
 import { PLATFORM } from "@/wab/client/platform";
 import { requestIdleCallbackAsync } from "@/wab/client/requestidlecallback";
 import { plasmicExtensionAvailable } from "@/wab/client/screenshot-util";
-import { ViewportCtx } from "@/wab/client/studio-ctx/ViewportCtx";
+import { StudioPaneSizes } from "@/wab/client/studio-ctx/StudioPaneSizes";
+import {
+  DEFAULT_ZOOM_PADDING,
+  ViewportCtx,
+} from "@/wab/client/studio-ctx/ViewportCtx";
 import {
   COMMENTS_DIALOG_RIGHT_ZOOM_PADDING,
   CommentsCtx,
@@ -143,7 +150,7 @@ import {
   CopilotImage,
   CopilotInteractionId,
   MainBranchId,
-  QueryCopilotUiResponse,
+  NextPublishVersionResponse,
   TemplateSpec,
   UpdatePlayerViewRequest,
 } from "@/wab/shared/ApiSchema";
@@ -161,7 +168,6 @@ import {
   getArenaType,
   getArenaUuidOrName,
   getFrameHeight,
-  getGridRowLabels,
   isComponentArena,
   isDedicatedArena,
   isHeightAutoDerived,
@@ -186,18 +192,24 @@ import {
   SiteInfo,
 } from "@/wab/shared/SharedApi";
 import { isSlot, tryGetMainContentSlotTarget } from "@/wab/shared/SlotUtils";
-import { addEmptyQuery } from "@/wab/shared/TplMgr";
+import { UserError } from "@/wab/shared/UserError";
 import {
   VariantCombo,
-  isScreenVariant,
+  isScreenVariantGroup,
   isVariantSettingEmpty,
+  splitVariantComboKey,
 } from "@/wab/shared/Variants";
 import { AddItemKey } from "@/wab/shared/add-item-keys";
 import type { ServerToClientEvents } from "@/wab/shared/api/socket";
+import {
+  canUseChatCopilot,
+  getPastDuePhase,
+} from "@/wab/shared/billing/billing-util";
 import { BoundedCache } from "@/wab/shared/bounded-cache";
 import {
   Bundle,
   BundledInst,
+  Bundler,
   FastBundler,
   checkBundleFields,
   checkRefsInBundle,
@@ -216,6 +228,7 @@ import {
 import {
   CodeComponentsRegistry,
   HighlightInteractionRequest,
+  rebindRestoredFunctions,
   registeredFunctionId,
   syncPlumeComponent,
 } from "@/wab/shared/code-components/code-components";
@@ -223,12 +236,10 @@ import { arrayRemove, arrayReversed } from "@/wab/shared/collections";
 import {
   AsyncCallable,
   arrayEqIgnoreOrder,
-  asOne,
   assert,
-  assertNever,
   asyncMaxAtATime,
   asyncOneAtATime,
-  asyncTimeout,
+  delay,
   ensure,
   ensureHTMLElt,
   ensureType,
@@ -242,8 +253,8 @@ import {
   swallow,
   switchType,
   tuple,
+  unreachable,
   withTimeout,
-  withoutNils,
   xDifference,
   xGroupBy,
 } from "@/wab/shared/common";
@@ -252,13 +263,12 @@ import {
   getComponentArenaBaseFrame,
 } from "@/wab/shared/component-arenas";
 import { RootComponentVariantFrame } from "@/wab/shared/component-frame";
-import type { AiOutputFormat } from "@/wab/shared/copilot/copilot-tool-types";
+import type { AiIdentity } from "@/wab/shared/copilot/copilot-tool-types";
 import {
   CodeComponent,
   ComponentType,
   PageComponent,
   allComponentVariants,
-  extractParamsFromPagePath,
   getRealParams,
   isCodeComponent,
   isFrameComponent,
@@ -269,7 +279,6 @@ import {
 import { tryExtractJson } from "@/wab/shared/core/exprs";
 import { JsonValue } from "@/wab/shared/core/lang";
 import {
-  ComponentContext,
   ModelChange,
   RecordedChanges,
   emptyRecordedChanges,
@@ -283,6 +292,7 @@ import {
   makeSelectableFullKey,
 } from "@/wab/shared/core/selection";
 import {
+  allGlobalVariantGroups,
   allGlobalVariants,
   getAllSiteFrames,
   getArenaByNameOrUuidOrPath,
@@ -297,7 +307,6 @@ import { SlotSelection } from "@/wab/shared/core/slots";
 import { SplitStatus } from "@/wab/shared/core/splits";
 import {
   taggedUnbundle,
-  unbundleProjectDependency,
   unbundleSite,
 } from "@/wab/shared/core/tagged-unbundle";
 import {
@@ -315,12 +324,7 @@ import {
 } from "@/wab/shared/core/tpls";
 import { undoChanges } from "@/wab/shared/core/undo-util";
 import { ValComponent, ValNode } from "@/wab/shared/core/val-nodes";
-import {
-  ALL_QUERIES,
-  dataSourceTemplateToString,
-  mkDataSourceOpExpr,
-  mkDataSourceTemplate,
-} from "@/wab/shared/data-sources-meta/data-sources";
+import { ALL_QUERIES } from "@/wab/shared/data-sources-meta/data-sources";
 import { AddItemPrefs, getSimplifiedStyles } from "@/wab/shared/default-styles";
 import { isAdminTeamEmail } from "@/wab/shared/devflag-utils";
 import {
@@ -338,24 +342,26 @@ import * as classes from "@/wab/shared/model/classes";
 import {
   Animation,
   Arena,
-  ArenaChild,
   ArenaFrame,
   Component,
   ComponentArena,
-  DataSourceTemplate,
   DataToken,
   ObjInst,
   PageArena,
   ProjectDependency,
+<<<<<<< HEAD
   RuleSet,
+=======
+  Site,
+>>>>>>> upstream/master
   StyleToken,
-  TemplatedString,
   TplComponent,
   TplNode,
   TplSlot,
   TplTag,
   Variant,
   VariantGroup,
+  ensureKnownProjectDependency,
   isKnownArenaFrame,
   isKnownComponentArena,
   isKnownProjectDependency,
@@ -368,10 +374,12 @@ import {
   summarizeChanges,
 } from "@/wab/shared/model/model-change-util";
 import { reorderPageArenaCols } from "@/wab/shared/page-arenas";
-import { getAccessLevelToResource } from "@/wab/shared/perms";
+import {
+  checkAccessLevelRank,
+  getAccessLevelToResource,
+} from "@/wab/shared/perms";
 import {
   APP_ROUTES,
-  SEARCH_PARAM_COPILOT_CHAT,
   SEARCH_PROMPT,
   mkProjectLocation,
 } from "@/wab/shared/route/app-routes";
@@ -398,8 +406,15 @@ import {
   LeftTabUiKey,
   UiConfig,
   getLeftTabPermission,
+  isChatCopilotEnabled,
+  isCodeCopilotEnabled,
+  isQueryMigrationCopilotEnabled,
   mergeUiConfigs,
 } from "@/wab/shared/ui-config-utils";
+import {
+  extractParamsFromPagePath,
+  isCatchallParam,
+} from "@/wab/shared/utils/url-utils";
 import {
   DataOp,
   executePlasmicDataOp,
@@ -410,7 +425,6 @@ import * as Sentry from "@sentry/browser";
 import { message, notification } from "antd";
 import { ArgsProps } from "antd/lib/notification";
 import asynclib from "async";
-import cn from "classnames";
 import stringify from "fast-stringify";
 import { Location } from "history";
 import $ from "jquery";
@@ -420,8 +434,6 @@ import {
   head,
   isNil,
   keyBy,
-  mapValues,
-  maxBy,
   memoize,
   partition,
   uniq,
@@ -432,7 +444,6 @@ import isEqual from "lodash/isEqual";
 import orderBy from "lodash/orderBy";
 import {
   IObservableValue,
-  ObservableMap,
   autorun,
   flow,
   makeObservable,
@@ -441,20 +452,25 @@ import {
   runInAction,
   when,
 } from "mobx";
-import { computedFn } from "mobx-utils";
+import { computedFn, now } from "mobx-utils";
 import { Result, err, ok } from "neverthrow";
 import React, { useContext } from "react";
 import semver from "semver";
 import * as Signals from "signals";
 import { mutate } from "swr";
+import { Temporal } from "temporal-polyfill";
 
 (window as any).dbg.classes = classes;
 
 const MAX_SAVE_RETRIES = 300; // Saves every 2 seconds means retry for 10 minutes
-const DEFAULT_ZOOM_PADDING = 40;
 
 interface StudioCtxArgs {
   dbCtx: DbCtx;
+  /**
+   * Whether to start the timer that periodically saves the project. Tests turn it off
+   * since they never persist anything. Defaults to true.
+   */
+  autoSave?: boolean;
 }
 
 interface ZoomState {
@@ -482,15 +498,13 @@ export class FreestyleState {
 }
 
 export type PointerState =
-  | "move"
-  | "rect"
-  | "hstack"
-  | "vstack"
-  | "text"
-  | "stack";
+  "move" | "rect" | "hstack" | "vstack" | "text" | "stack";
 
 export class DragInsertState {
-  constructor(readonly dragMgr: DragInsertManager, readonly spec: AddTplItem) {}
+  constructor(
+    readonly dragMgr: DragInsertManager,
+    readonly spec: AddTplItem,
+  ) {}
 }
 
 interface ArenaViewInfo {
@@ -548,6 +562,12 @@ export interface StudioChangeOpts {
   // - Reactions to other changes, such as fixes made by a resize observer;
   // - Fixes made to the data model when initializing Studio.
   noUndoRecord?: boolean;
+
+  // The AI agent identity that made the change.
+  identity?: AiIdentity;
+
+  // A short, human-readable summary of the change.
+  description?: string;
 }
 
 enum SaveResult {
@@ -571,6 +591,7 @@ export enum PublishResult {
   UnknownError = "UnknownError",
   // eslint-disable-next-line @typescript-eslint/no-shadow
   PaywallError = "PaywallError",
+  RolePaywallError = "RolePaywallError",
 }
 
 export interface SaveTplAsPresetState {
@@ -610,11 +631,6 @@ interface FetchModelUpdatesRequest {
   type: "fetchModelUpdates";
 }
 
-let nextPresetDrawerId = 1;
-export const genPresetDrawerId = () => {
-  return nextPresetDrawerId++;
-};
-
 class UnsupportedServerUpdate extends Error {
   name: "UnsupportedServerUpdate";
   constructor(m: string) {
@@ -625,7 +641,7 @@ class UnsupportedServerUpdate extends Error {
 export function calculateNextVersionKey(studioCtx: StudioCtx) {
   return invalidationKey(
     "calculateNextPublishVersion",
-    studioCtx.branchInfo()?.id
+    studioCtx.branchInfo()?.id,
   );
 }
 
@@ -636,7 +652,6 @@ export enum RightTabKey {
   component = "component",
 }
 
-const THUMBNAIL_DURATION = 1000 * 60 * 5; // 5 minutes to recompute thumbnail
 const RECENT_ARENAS_LIMIT = 5;
 
 export class StudioCtx extends WithDbCtx {
@@ -710,7 +725,7 @@ export class StudioCtx extends WithDbCtx {
 
     this.asyncSaver = asyncOneAtATime(
       this.trySave.bind(this),
-      SaveResult.Throttled
+      SaveResult.Throttled,
     );
     // We keep this timer enabled even if we are in read-only mode, in case the
     // user keeps making changes.
@@ -721,24 +736,26 @@ export class StudioCtx extends WithDbCtx {
     // This could be better (we can keep erroring as the user makes changes) but
     // we should really just move away from this mode of allowing the user to
     // continue making edits.  (And longer term, need real-time collaboration.)
-    this.asyncSaverTimer = window.setInterval(() => {
-      if (DEVFLAGS.autoSave && this.canEditProject()) {
-        spawn(
-          this.asyncSaver().then((r) => {
-            console.log("Save result is", r);
-            if (r === SaveResult.StopSaving) {
-              window.clearInterval(this.asyncSaverTimer);
-            }
-          })
-        );
-      }
-    }, 2000);
+    if (args.autoSave ?? true) {
+      this.asyncSaverTimer = window.setInterval(() => {
+        if (DEVFLAGS.autoSave && this.canEditProject()) {
+          spawn(
+            this.asyncSaver().then((r) => {
+              console.log("Save result is", r);
+              if (r === SaveResult.StopSaving) {
+                window.clearInterval(this.asyncSaverTimer);
+              }
+            }),
+          );
+        }
+      }, 2000);
+    }
 
     this._serverUpdatesSummary = getEmptyDeletedAssetsSummary();
     this.undoLog = new UndoLog(
       this.site,
       this.recorder,
-      this._serverUpdatesSummary
+      this._serverUpdatesSummary,
     );
 
     // handleInitialRoute will create the first undo record
@@ -753,31 +770,31 @@ export class StudioCtx extends WithDbCtx {
 
     this.fontManager = new FontManager(this.site);
     this.fontManager.installAllUsedFonts([$(document.head)]);
+    this.disposals.push(this.fontManager.observeHostFonts(window.parent));
 
-    this.isDocs = !!parseRoute(
-      APP_ROUTES.projectDocs,
-      location.pathname,
-      false
-    );
+    this.isDocs = !!APP_ROUTES.projectDocs.parse(location.pathname, false);
 
     spawn(
       this.getProjectReleases().then((releases) =>
-        this.releases.replace(releases)
-      )
+        this.releases.replace(releases),
+      ),
     );
 
     spawn(
       this.listUnpublishedProjectRevisions().then((revision) =>
-        this.revisions.replace(revision)
-      )
+        this.revisions.replace(revision),
+      ),
     );
 
     this.disposals.push(
-      this.appCtx.history.listen((location) => {
+      this.appCtx.history.listen(({ location }) => {
         spawn(this.handleRouteChange(location));
       }),
       this.uiActionBus.registerListener((uiId, _type) => {
         const parsed = parseUiId(uiId);
+        if (!parsed) {
+          return;
+        }
         switch (parsed.type) {
           case "Section":
             switch (parsed.section) {
@@ -786,50 +803,45 @@ export class StudioCtx extends WithDbCtx {
                 this.switchRightTab(RightTabKey.component);
                 break;
               default:
-                assertNever(parsed.section);
+                unreachable(parsed.section);
             }
             break;
-          case "Model":
-            switch (parsed.typeTag) {
+          case "SiteScoped":
+            switch (parsed.tag) {
               case "DataToken":
                 this.switchLeftTab("dataTokens");
                 break;
               case "StyleToken":
                 this.switchLeftTab("tokens");
                 break;
+              case "Mixin":
+                this.switchLeftTab("mixins");
+                break;
+              case "Theme":
+                this.switchLeftTab("themes");
+                break;
+              case "ImageAsset":
+                this.switchLeftTab("images");
+                break;
               case "AnimationSequence":
                 this.switchLeftTab("animationSequences");
                 break;
-              case "Variant": {
-                const globalVariant = allGlobalVariants(this.site).find(
-                  (v) => v.uuid === parsed.uuid
+              case "GlobalVariantGroup":
+              case "GlobalVariant": {
+                const group = allGlobalVariantGroups(this.site, {
+                  includeDeps: "direct",
+                }).find(
+                  (g) =>
+                    g.uuid === parsed.uuid ||
+                    g.variants.some((v) => v.uuid === parsed.uuid),
                 );
-                if (!globalVariant) {
-                  // A component variant: focus its owning component so the
-                  // variants panel shows it.
-                  const owner = this.site.components.find((c) =>
-                    allComponentVariants(c).some((v) => v.uuid === parsed.uuid)
-                  );
-                  if (owner) {
-                    this.switchToComponentArena(owner);
-                    this.switchRightTab(RightTabKey.component);
-                  }
-                } else if (isScreenVariant(globalVariant)) {
+                if (group && isScreenVariantGroup(group)) {
                   this.switchLeftTab("responsiveness");
                 } else {
                   this.switchRightTab(RightTabKey.component);
                 }
                 break;
               }
-              case "ComponentDataQuery":
-              case "ComponentServerQuery":
-              case "PropParam":
-              case "StateParam":
-              case "SlotParam":
-              case "GlobalVariantGroupParam":
-              case "StateChangeHandlerParam":
-                this.switchRightTab(RightTabKey.component);
-                break;
               case "Component": {
                 const component = tryGetComponentByUuid(this.site, parsed.uuid);
                 if (component && isPageComponent(component)) {
@@ -840,53 +852,66 @@ export class StudioCtx extends WithDbCtx {
                 break;
               }
               default:
-                assertNever(parsed.typeTag);
+                unreachable(parsed);
             }
             break;
-          case "Tpl": {
+          case "ComponentScoped": {
             const component = tryGetComponentByUuid(
               this.site,
-              parsed.componentUuid
+              parsed.componentUuid,
             );
-            const tpl = component && tryGetTplByUuid(component, parsed.tplUuid);
-            if (component && tpl) {
-              spawn(this.setStudioFocusOnTpl(component, tpl));
+            if (!component) {
+              break;
+            }
+            switch (parsed.tag) {
+              case "Tpl": {
+                const tpl = tryGetTplByUuid(component, parsed.uuid);
+                if (tpl) {
+                  spawn(this.setStudioFocusOnTpl(component, tpl));
+                }
+                break;
+              }
+              case "Variant": {
+                const variant = allComponentVariants(component).find(
+                  (v) => v.uuid === parsed.uuid,
+                );
+                if (!variant) {
+                  this.switchToComponentArena(component);
+                  this.switchRightTab(RightTabKey.component);
+                } else {
+                  spawn(this.setStudioFocusOnVariants(component, [variant]));
+                }
+                break;
+              }
+              case "Combination": {
+                const uuids = splitVariantComboKey(parsed.uuid);
+                const variants = [
+                  ...allComponentVariants(component),
+                  ...allGlobalVariants(this.site, { includeDeps: "direct" }),
+                ].filter((v) => uuids.includes(v.uuid));
+                spawn(this.setStudioFocusOnVariants(component, variants));
+                break;
+              }
+              case "ComponentVariantGroup":
+              case "ComponentDataQuery":
+              case "ComponentServerQuery":
+              case "PropParam":
+              case "StateParam":
+              case "SlotParam":
+              case "GlobalVariantGroupParam":
+              case "StateChangeHandlerParam":
+                this.switchToComponentArena(component);
+                this.switchRightTab(RightTabKey.component);
+                break;
+              default:
+                unreachable(parsed);
             }
             break;
           }
           default:
-            assertNever(parsed);
+            unreachable(parsed);
         }
       }).dispose,
-      autorun(
-        async () => {
-          const arenaFrames = getArenaFrames(this.previousArena);
-          if (!isKnownComponentArena(this.previousArena)) {
-            return;
-          }
-          if (arenaFrames.length === 0) {
-            return;
-          }
-          const arenaFrame = arenaFrames[0];
-          const viewCtx = this.tryGetViewCtxForFrame(arenaFrame);
-          if (!viewCtx || !isPlainComponent(viewCtx.component)) {
-            return;
-          }
-          const currentComponent = viewCtx.currentComponent();
-
-          if (!this.hasCachedThumbnail(currentComponent.uuid)) {
-            try {
-              const thumbnail = await viewCtx.canvasCtx.getThumbnail();
-              this.saveThumbnail(currentComponent.uuid, thumbnail);
-            } catch (e) {
-              debugger;
-            }
-          }
-        },
-        {
-          name: "StudioCtx.setComponentThumbnails",
-        }
-      ),
       autorun(
         async () => {
           const projectName = this.siteInfo.name;
@@ -911,11 +936,11 @@ export class StudioCtx extends WithDbCtx {
         },
         {
           name: "StudioCtx.setDocumentTitle",
-        }
+        },
       ),
       reaction(
         () => [this.currentArena, getAllSiteFrames(this.site)],
-        () => defer(() => this.framesChanged.dispatch())
+        () => defer(() => this.framesChanged.dispatch()),
       ),
       autorun(
         () => {
@@ -928,17 +953,46 @@ export class StudioCtx extends WithDbCtx {
             spawn(this.stopListeningForSocketEvents());
           }
         },
-        { name: "StudioCtx.createDarkMask" }
+        { name: "StudioCtx.createDarkMask" },
       ),
       autorun(
         () => {
-          if (!this.canEditProject() || !this.canEditBranch()) {
+          if (
+            !this.isAtTip ||
+            !this.canEditProject() ||
+            !this.canEditBranch() ||
+            this.pastDuePhase() === "blocked"
+          ) {
             this.blockChanges = true;
           } else {
             this.blockChanges = false;
           }
         },
-        { name: "StudioCtx.updateBlockChanges" }
+        { name: "StudioCtx.updateBlockChanges" },
+      ),
+      reaction(
+        () => this.pastDuePhase(),
+        (phase) => {
+          const alert = this.alertBannerState.get();
+          if (
+            phase === null &&
+            (alert === AlertSpec.PastDueGrace ||
+              alert === AlertSpec.PastDueBlocked)
+          ) {
+            this.alertBannerState.set(null);
+            return;
+          }
+          if (
+            this.canEditProject() &&
+            this.canEditBranch() &&
+            this.isAtTip &&
+            (!alert ||
+              alert === AlertSpec.PastDueGrace ||
+              alert === AlertSpec.PastDueBlocked)
+          ) {
+            this.alertBannerState.set(this.pastDueAlert());
+          }
+        },
       ),
       autorun(
         () => {
@@ -951,58 +1005,21 @@ export class StudioCtx extends WithDbCtx {
           spawn(
             this.appCtx.api.addStorageItem(
               this.mkFocusPreferenceKey(),
-              focusPreference ? "true" : "false"
-            )
+              focusPreference ? "true" : "false",
+            ),
           );
         },
-        { name: "StudioCtx.updateFocusPreference" }
+        { name: "StudioCtx.updateFocusPreference" },
       ),
       reaction(
         () => [getSiteArenas(this.site)],
         () => {
           this.recentArenas = this.recentArenas.filter((arena) =>
-            isValidArena(this.site, arena)
+            isValidArena(this.site, arena),
           );
         },
-        { name: "StudioCtx.fixRecentArenas" }
+        { name: "StudioCtx.fixRecentArenas" },
       ),
-      ...(this.appCtx.appConfig.incrementalObservables
-        ? [
-            autorun(
-              () => {
-                const currentArena = this.currentArena;
-                if (!currentArena) {
-                  return;
-                }
-                const componentsToObserve = isDedicatedArena(currentArena)
-                  ? [currentArena.component]
-                  : currentArena.children.map(
-                      (child) => child.container.component
-                    );
-                this.dbCtx().maybeObserveComponents(
-                  componentsToObserve,
-                  ComponentContext.Arena
-                );
-              },
-              { name: "StudioCtx.observeCurrentArena" }
-            ),
-            autorun(
-              () => {
-                const currentViewCtxComponent =
-                  this.focusedViewCtx()?.currentComponent();
-                if (!currentViewCtxComponent) {
-                  return;
-                }
-                const componentsToObserve = [currentViewCtxComponent];
-                this.dbCtx().maybeObserveComponents(
-                  componentsToObserve,
-                  ComponentContext.View
-                );
-              },
-              { name: "StudioCtx.observeCurrentViewCtx" }
-            ),
-          ]
-        : []),
       autorun(() => {
         if (!isHostLessPackage(this.site)) {
           this.updatePkgsList(usedHostLessPkgs(this.site));
@@ -1014,14 +1031,17 @@ export class StudioCtx extends WithDbCtx {
           // Things that should be fixed upon canvas transform
           this.fixRuler();
           this.adjustDevEnv(this.zoom);
-        }
-      )
+        },
+      ),
     );
+    if (DEVFLAGS.dockview) {
+      this.disposals.push(this.bottomPanel.watch(this));
+    }
 
     const hostPageUrl = (toggleTrailingSlash: boolean) =>
       maybeToggleTrailingSlash(
         toggleTrailingSlash,
-        this.getHostUrl({ fixHostOrigin: true })
+        this.getHostUrl({ fixHostOrigin: true }),
       );
 
     const fetchHostPageHtml = async () => {
@@ -1035,13 +1055,27 @@ export class StudioCtx extends WithDbCtx {
 
       try {
         return await fetchUrl(hostPageUrl(false));
-      } catch {
-        return await fetchUrl(hostPageUrl(true));
+      } catch (firstError) {
+        try {
+          return await fetchUrl(hostPageUrl(true));
+        } catch (err) {
+          // Only treat network failures on both attempts as an unreachable host.
+          if (firstError instanceof TypeError && err instanceof TypeError) {
+            throw new UserError(
+              "Could not load your app host",
+              `Studio couldn't fetch ${hostPageUrl(false)}. Check that your app host is running and reachable from this browser, then reload Studio.`,
+            );
+          }
+          throw firstError instanceof TypeError ? err : firstError;
+        }
       }
     };
 
-    // Start fetching now so the first artboard doesn't wait on it.
+    // Start fetching now so the first artboard doesn't wait on it. Nothing may
+    // ever consume it, so keep a failure from surfacing as an unhandled
+    // rejection; the consumer still sees it.
     let prefetched: Promise<string> | undefined = fetchHostPageHtml();
+    prefetched.catch(() => {});
     this.fetchHostPageHtml = () => {
       const html = prefetched ?? fetchHostPageHtml();
       prefetched = undefined;
@@ -1055,22 +1089,22 @@ export class StudioCtx extends WithDbCtx {
     document.body.appendChild(this.hostLessPkgsFrame);
     const hostLessWindow = ensure(
       this.hostLessPkgsFrame.contentWindow,
-      "the hostless window must be non null"
+      "the hostless window must be non null",
     );
     (hostLessWindow as any).__Sub = (window as any).__Sub;
     this.hostLessRegistry = new CodeComponentsRegistry(
       hostLessWindow,
-      getBuiltinComponentRegistrations()
+      getBuiltinComponentRegistrations(),
     );
     this.installedHostLessPkgs.clear();
   }
 
   private async getInitialLeftTabKey() {
     const existingLeftTabKey = await this.appCtx.api.getStorageItem(
-      this.leftTabKeyLocalStorageKey()
+      this.leftTabKeyLocalStorageKey(),
     );
     const filteredKey = LEFT_TAB_PANEL_KEYS.find(
-      (key) => key === existingLeftTabKey
+      (key) => key === existingLeftTabKey,
     );
     return filteredKey;
   }
@@ -1082,7 +1116,7 @@ export class StudioCtx extends WithDbCtx {
         await previousFetch;
         const pkgsData = await getSortedHostLessPkgs(
           pkgs,
-          getVersionForCanvasPackages(this.hostLessPkgsFrame.contentWindow)
+          getVersionForCanvasPackages(this.hostLessPkgsFrame.contentWindow),
         );
         runInAction(() => {
           // We run in action because `installedHostLessPkgs` is observable
@@ -1092,7 +1126,7 @@ export class StudioCtx extends WithDbCtx {
             if (!this.installedHostLessPkgs.has(pkg)) {
               const hostLessWindow = ensure(
                 this.hostLessPkgsFrame.contentWindow,
-                "hostless window must be non null"
+                "hostless window must be non null",
               );
               scriptExec(hostLessWindow, pkgModule);
               this.installedHostLessPkgs.add(pkg);
@@ -1102,7 +1136,7 @@ export class StudioCtx extends WithDbCtx {
           this.hostLessRegistry.clear();
         });
         resolve();
-      })
+      }),
     );
     await this.hostLessPkgsLock;
   }
@@ -1111,10 +1145,6 @@ export class StudioCtx extends WithDbCtx {
     if (pkgs.some((pkg) => !this.installedHostLessPkgs.has(pkg))) {
       spawn(this.updateCcRegistry(pkgs));
     }
-  }
-
-  getHostLessComponentsMap() {
-    return this.hostLessRegistry.getRegisteredCodeComponentsMap();
   }
 
   getHostLessContextsMap() {
@@ -1126,7 +1156,7 @@ export class StudioCtx extends WithDbCtx {
       this.siteInfo,
       this.branchInfo(),
       this.appCtx.appConfig,
-      opts?.fixHostOrigin
+      opts?.fixHostOrigin,
     );
   }
 
@@ -1171,7 +1201,7 @@ export class StudioCtx extends WithDbCtx {
     const focusedTpls = vc.focusedTpls();
     assert(
       obj.length === focusedTpls.length,
-      "focusedSelectable and focusedTpls should have the same length."
+      "focusedSelectable and focusedTpls should have the same length.",
     );
 
     if (
@@ -1220,8 +1250,8 @@ export class StudioCtx extends WithDbCtx {
           (this._isUndoing && this.recorder.isRecording) ||
           (this._isRefreshing && this.recorder.isRecording) ||
           this._isRestoring,
-        "Invariant Failed: Unexpected model change"
-      )
+        "Invariant Failed: Unexpected model change",
+      ),
     );
   }
 
@@ -1255,6 +1285,9 @@ export class StudioCtx extends WithDbCtx {
       hasAppAuth,
       appAuthProvider,
       isMainBranchProtected,
+      teamSubscription: await this.appCtx.api.getProjectSubscription(
+        this.siteInfo.id,
+      ),
     });
     return this.siteInfo;
   }
@@ -1275,7 +1308,7 @@ export class StudioCtx extends WithDbCtx {
         ensureActivatedScreenVariantsForComponentArenaFrame(
           this.site,
           this.currentArena,
-          frame
+          frame,
         );
       } else {
         ensureActivatedScreenVariantsForFrameByWidth(this.site, frame);
@@ -1291,7 +1324,7 @@ export class StudioCtx extends WithDbCtx {
     syncArenaFrameSize(
       this.site,
       ensure(this.currentArena, "current arena must exist"),
-      frame
+      frame,
     );
     reorderPageArenaCols(this.site);
 
@@ -1328,7 +1361,6 @@ export class StudioCtx extends WithDbCtx {
   private _isUndoing = false;
   private _isRestoring = false;
   private _isRefreshing = false;
-  private _changeOpts: StudioChangeOpts[] = [];
 
   isChanging() {
     return this._isChanging;
@@ -1343,7 +1375,12 @@ export class StudioCtx extends WithDbCtx {
    * @param opts
    */
   changeSpawn(f: () => void, opts: StudioChangeOpts = {}) {
-    spawn(this.changeUnsafe(f, opts));
+    // Reuse the enclosing change so its caller observes synchronous failures.
+    if (this.isChanging()) {
+      f();
+    } else {
+      spawn(this.changeUnsafe(f, opts));
+    }
   }
 
   /**
@@ -1359,7 +1396,7 @@ export class StudioCtx extends WithDbCtx {
         if ((res as unknown) instanceof Promise) {
           reportError(
             new Error("Change function cannot be async"),
-            "Async changeFn"
+            "Async changeFn",
           );
         }
         return ok(res);
@@ -1371,43 +1408,26 @@ export class StudioCtx extends WithDbCtx {
       (res) => res,
       (e) => {
         throw e;
-      }
+      },
     );
   }
 
   async change<E = never, T = void>(
     f: () => Result<T, E>,
-    opts: StudioChangeOpts = {}
+    opts: StudioChangeOpts = {},
   ): Promise<Result<T, E>> {
-    return this._change(f, opts);
-  }
-
-  /**
-   * Observes a list of component before applying the changes
-   */
-  async changeObserved<E = never, T = void>(
-    c: () => Component[],
-    f: () => Result<T, E>,
-    opts: StudioChangeOpts = {}
-  ): Promise<Result<T, E>> {
-    if (!this.appCtx.appConfig.incrementalObservables) {
-      return this._change(f, opts);
-    }
-    const changedComponents = c();
-    this.dbCtx().maybeObserveComponents(changedComponents);
     return this._change(f, opts);
   }
 
   async _change<E = never, T = void>(
     f: () => Result<T, E>,
-    opts: StudioChangeOpts = {}
+    opts: StudioChangeOpts = {},
   ): Promise<Result<T, E>> {
     if (this._isChanging) {
       /* reportError(
         new Error("There shouldn't be nested calls of .change()"),
         "Nested changeFn"
       ); */
-      this._changeOpts.push(opts);
       const res = f();
       await drainQueue(this.modelChangeQueue);
       return res;
@@ -1418,7 +1438,7 @@ export class StudioCtx extends WithDbCtx {
           opts.event.persist();
         } else {
           console.warn(
-            "Async change, but no event.persist(); change was wrapped in another async change call."
+            "Async change, but no event.persist(); change was wrapped in another async change call.",
           );
         }
       }
@@ -1444,28 +1464,32 @@ export class StudioCtx extends WithDbCtx {
               resolve(
                 ensure(
                   result.map((_r) => actualRes),
-                  "if you don't find a result, it should throw an error"
-                )
+                  "if you don't find a result, it should throw an error",
+                ),
               );
             }
-          }
+          },
         );
       });
       (this.modelChangeQueue as any).process();
-      await drainQueue(this.modelChangeQueue);
-      return res;
+      // Observe failures immediately, even while other queued changes drain.
+      const [result] = await Promise.all([
+        res,
+        drainQueue(this.modelChangeQueue),
+      ]);
+      return result;
     }
   }
 
   private changeInternal<E>(
     f: () => Result<void, E>,
-    opts: StudioChangeOpts = {}
+    opts: StudioChangeOpts = {},
   ): Result<void, E> {
     assert(!this._isChanging, "isChanging should be false");
     // Save some view state about each ViewCtx, so we know which of them
     // will need to be re-evaluated after f().
     const previousComponentCtxs = new Map<ViewCtx, ComponentCtx | null>(
-      this.viewCtxs.map((vc) => tuple(vc, vc.currentComponentCtx()))
+      this.viewCtxs.map((vc) => tuple(vc, vc.currentComponentCtx())),
     );
     const vcToSpotlightAndVariantsInfo = new Map<
       ViewCtx,
@@ -1486,26 +1510,26 @@ export class StudioCtx extends WithDbCtx {
         E
       > => {
         this._isChanging = true;
-        this._changeOpts = [opts];
         try {
           const maybeChanges = this.recorder.withRecording<E>(f);
           if (maybeChanges.isErr()) {
             return err(maybeChanges.error);
           }
 
-          const [newChanges, summary] = fixupForChanges(
-            this,
-            maybeChanges.value
-          );
-
-          if (newChanges.changes.length > 0) {
-            if (!this.isUnlogged()) {
+          let newChanges = maybeChanges.value;
+          let summary: ChangeSummary;
+          let styleChanges: UpsertStyleChanges | undefined;
+          try {
+            [newChanges, summary] = fixupForChanges(this, newChanges);
+            if (newChanges.changes.length && !this.isUnlogged()) {
               logChangedNodes("CHANGES:", newChanges.changes, false);
               console.log("Change summary", summary);
             }
+            styleChanges = this.syncAfterChanges(summary);
+          } catch (e) {
+            rollbackChanges(this, newChanges.changes);
+            throw e;
           }
-
-          const styleChanges = this.syncAfterChanges(summary);
 
           // Record the changes to undo log before we kick off the evaluators.
           // That's because evaluators may invoke some postEval() handlers that
@@ -1514,7 +1538,7 @@ export class StudioCtx extends WithDbCtx {
           if (this.isUnlogged()) {
             this._queuedUnloggedChanges = mergeRecordedChanges(
               this._queuedUnloggedChanges,
-              newChanges
+              newChanges,
             );
           } else if (opts.noUndoRecord) {
             if (this.canUndo()) {
@@ -1532,7 +1556,7 @@ export class StudioCtx extends WithDbCtx {
         } finally {
           this._isChanging = false;
         }
-      }
+      },
     );
 
     if (maybeSummary.isErr()) {
@@ -1582,10 +1606,6 @@ export class StudioCtx extends WithDbCtx {
     return ok();
   }
 
-  observeComponents(components: Component[]) {
-    return this.dbCtx().maybeObserveComponents(components);
-  }
-
   private _isDocs = observable.box(false);
 
   set isDocs(v: boolean) {
@@ -1607,7 +1627,7 @@ export class StudioCtx extends WithDbCtx {
   recordAndMarkDirty(changes: RecordedChanges) {
     const allChanges = mergeRecordedChanges(
       this._queuedUnloggedChanges,
-      changes
+      changes,
     );
     this.undoLog.record(this.createUndoRecord(allChanges));
     this._queuedUnloggedChanges = emptyRecordedChanges();
@@ -1643,6 +1663,7 @@ export class StudioCtx extends WithDbCtx {
     return !this.modelChangeQueue.idle();
   }
 
+  /** Used by playwright tests via `window.dbg.studioCtx.awaitEval()`. */
   async awaitEval() {
     await drainQueue(this.modelChangeQueue);
     await Promise.all(this.viewCtxs.map((vc) => vc.awaitSync()));
@@ -1682,7 +1703,7 @@ export class StudioCtx extends WithDbCtx {
           const viewCtx = this.activeCanvasViewCtx();
           if (viewCtx) {
             while (viewCtx.isStale() && !viewCtx.isDisposed) {
-              await asyncTimeout(50);
+              await delay(50);
               await viewCtx.awaitSync();
             }
             if (!viewCtx.isDisposed) {
@@ -1694,11 +1715,11 @@ export class StudioCtx extends WithDbCtx {
           ) {
             return;
           }
-          await asyncTimeout(100);
+          await delay(100);
         }
       })(),
       "Timed out waiting for the studio and active canvas to be ready",
-      60_000
+      60_000,
     );
   }
 
@@ -1724,11 +1745,12 @@ export class StudioCtx extends WithDbCtx {
           return undefined;
         }
       }),
-      1
+      1,
     );
     asyncQueue.error((error, _task) => {
       handleError(error);
-      throw error;
+      // The task callback already rejects its caller. Throwing here interrupts
+      // async's completion bookkeeping, leaving drain() and later tasks stuck.
     });
     return asyncQueue;
   })();
@@ -1743,16 +1765,16 @@ export class StudioCtx extends WithDbCtx {
   private frame2ViewCtx = computedFn(
     () =>
       new Map<ArenaFrame, ViewCtx>(
-        [...this.viewCtxs].map((vc) => [vc.arenaFrame(), vc] as const)
+        [...this.viewCtxs].map((vc) => [vc.arenaFrame(), vc] as const),
       ),
-    { name: "frame2ViewCtx" }
+    { name: "frame2ViewCtx" },
   );
 
   tryGetViewCtxForFrame = computedFn(
     (frame: ArenaFrame | undefined) => {
       return frame && this.frame2ViewCtx().get(frame);
     },
-    { name: "tryGetViewCtxForFrame" }
+    { name: "tryGetViewCtxForFrame" },
   );
 
   private frameToViewCtxPromise = new Map<
@@ -1768,7 +1790,7 @@ export class StudioCtx extends WithDbCtx {
     if (this.frameToViewCtxPromise.get(frame)) {
       return ensure(
         this.frameToViewCtxPromise.get(frame),
-        "you should find a viewCtx from the frame"
+        "you should find a viewCtx from the frame",
       )[0];
     }
 
@@ -1782,16 +1804,19 @@ export class StudioCtx extends WithDbCtx {
     const allLiveFrames = new Set(
       getSiteArenas(this.site)
         .filter((arena) => this.getArenaStatus(arena) !== "dead")
-        .flatMap((arena) => getArenaFrames(arena))
+        .flatMap((arena) => getArenaFrames(arena)),
     );
     const liveVcs = this.viewCtxs.filter((vc) =>
-      allLiveFrames.has(vc.arenaFrame())
+      allLiveFrames.has(vc.arenaFrame()),
     );
 
     if (liveVcs.length !== this.viewCtxs.length) {
       const disposedVcs = this.viewCtxs.filter((vc) => !liveVcs.includes(vc));
       disposedVcs.forEach((vc) => vc.dispose());
-      console.log("PRUNING VCs", disposedVcs);
+      console.log(
+        "PRUNING VCs",
+        disposedVcs.map((vc) => vc.arenaFrame().uid),
+      );
       this.viewCtxs.replace(liveVcs);
     }
 
@@ -1850,7 +1875,7 @@ export class StudioCtx extends WithDbCtx {
     if (this.frameToViewCtxPromise.has(frame)) {
       const [_promise, resolve] = ensure(
         this.frameToViewCtxPromise.get(frame),
-        "you should find a viewCtx from the frame"
+        "you should find a viewCtx from the frame",
       );
       resolve(viewCtx);
       this.frameToViewCtxPromise.delete(frame);
@@ -1908,11 +1933,6 @@ export class StudioCtx extends WithDbCtx {
     this._currentArena.set(arena);
   }
 
-  get previousArena() {
-    const recentLength = this.recentArenas.length;
-    return recentLength >= 2 ? this.recentArenas[recentLength - 1] : null;
-  }
-
   get recentArenas() {
     return this._recentArenas.get();
   }
@@ -1930,7 +1950,7 @@ export class StudioCtx extends WithDbCtx {
   // Runs background reads one at a time, so they don't thrash each other's arenas.
   private serializeBackgroundRead = asyncMaxAtATime(
     1,
-    (run: () => Promise<unknown>) => run()
+    (run: () => Promise<unknown>) => run(),
   );
 
   getCurrentStudioViewportSnapshot(): StudioViewportSnapshot {
@@ -1943,7 +1963,7 @@ export class StudioCtx extends WithDbCtx {
 
   restoreStudioViewportSnapshot(
     snapshot: StudioViewportSnapshot,
-    restoreFrameFocus: boolean
+    restoreFrameFocus: boolean,
   ) {
     if (restoreFrameFocus) {
       this.setStudioFocusOnFrame({
@@ -1961,7 +1981,7 @@ export class StudioCtx extends WithDbCtx {
 
   getSortedPageArenas = computedFn(() => {
     return naturalSort(this.site.pageArenas, (it) => it.component.name).filter(
-      (arena) => this.canEditComponent(arena.component)
+      (arena) => this.canEditComponent(arena.component),
     );
   });
 
@@ -1977,8 +1997,7 @@ export class StudioCtx extends WithDbCtx {
       componentArenas.push(compArena);
       for (const subComp of compArena.component.subComps) {
         const subArena = this.getDedicatedArena(subComp) as
-          | ComponentArena
-          | undefined;
+          ComponentArena | undefined;
         if (subArena) {
           addComponentArena(subArena);
         }
@@ -1986,7 +2005,7 @@ export class StudioCtx extends WithDbCtx {
     };
     for (const compArena of naturalSort(
       this.site.componentArenas,
-      (it) => it.component.name
+      (it) => it.component.name,
     )) {
       if (compArena.component.superComp) {
         // Sub-components are added when dealing with super components
@@ -2006,7 +2025,7 @@ export class StudioCtx extends WithDbCtx {
   switchToBranch(
     branch: ApiBranch | undefined,
     pkgVersionInfoMeta?: PkgVersionInfoMeta,
-    opts?: { replace?: boolean }
+    opts?: { replace?: boolean },
   ) {
     return this.switchRoute({
       branch,
@@ -2019,12 +2038,12 @@ export class StudioCtx extends WithDbCtx {
   /** Switches the branch version only. */
   switchToBranchVersion(
     pkgVersionInfoMeta: PkgVersionInfoMeta | undefined,
-    opts?: { replace?: boolean }
+    opts?: { replace?: boolean },
   ) {
     return this.switchToBranch(
       this.dbCtx().branchInfo,
       pkgVersionInfoMeta,
-      opts
+      opts,
     );
   }
 
@@ -2041,11 +2060,11 @@ export class StudioCtx extends WithDbCtx {
   refreshFocusedFrameArena() {
     assert(
       isDedicatedArena(this.currentArena) && this.currentArena._focusedFrame,
-      "Can't refresh: not in focus mode"
+      "Can't refresh: not in focus mode",
     );
 
     this.currentArena._focusedFrame = cloneArenaFrame(
-      this.currentArena._focusedFrame
+      this.currentArena._focusedFrame,
     );
     this.refreshFetchedDataFromPlasmicQuery();
   }
@@ -2063,18 +2082,18 @@ export class StudioCtx extends WithDbCtx {
       replace?: boolean;
       stopWatching?: boolean;
       threadId?: string;
-    }
+    },
   ) {
     if (isDedicatedArena(arena) && !this.canEditComponent(arena.component)) {
       const error = new Error(
-        `Tried to switch to an component arena as a content editor without access to it`
+        `Tried to switch to an component arena as a content editor without access to it`,
       );
       console.error(error);
       Sentry.captureException(error);
       return;
     } else if (isMixedArena(arena) && this.contentEditorMode) {
       const error = new Error(
-        `Tried to switch to an mixed arena as a content editor`
+        `Tried to switch to an mixed arena as a content editor`,
       );
       console.error(error);
       Sentry.captureException(error);
@@ -2120,20 +2139,13 @@ export class StudioCtx extends WithDbCtx {
     replace?: boolean;
     stopWatching?: boolean;
   }) {
-    // Preserve copilot_chat param across arena switches
-    const currentSearchParams = new URLSearchParams(
-      this.appCtx.history.location.search
-    );
-    const copilotChat =
-      currentSearchParams.get(SEARCH_PARAM_COPILOT_CHAT) === "true";
-
     const branchName = branch?.name || MainBranchId;
     const branchVersion = pkgVersionInfoMeta?.version || latestTag;
     if (arena) {
       const arenaType = switchType(arena)
         .when(Arena, () => "custom" as const)
         .when([ComponentArena, PageArena], (v) =>
-          isKnownComponentArena(v) ? ("component" as const) : ("page" as const)
+          isKnownComponentArena(v) ? ("component" as const) : ("page" as const),
         )
         .result();
       const arenaUuidOrName = getArenaUuidOrName(arena);
@@ -2151,7 +2163,6 @@ export class StudioCtx extends WithDbCtx {
         slug,
         replace,
         stopWatching,
-        copilotChat,
       });
     } else {
       // Arena could be null/undefined if the project has no arenas (i.e. 0 pages/components)
@@ -2165,7 +2176,6 @@ export class StudioCtx extends WithDbCtx {
         slug: undefined,
         replace,
         stopWatching,
-        copilotChat,
       });
     }
   }
@@ -2185,7 +2195,6 @@ export class StudioCtx extends WithDbCtx {
     slug,
     replace = false,
     stopWatching = true,
-    copilotChat,
   }: {
     branchName: string;
     branchVersion: string;
@@ -2196,7 +2205,6 @@ export class StudioCtx extends WithDbCtx {
     slug: string | undefined;
     replace?: boolean;
     stopWatching?: boolean;
-    copilotChat?: boolean;
   }) {
     if (stopWatching) {
       this.setWatchPlayerId(null);
@@ -2211,7 +2219,7 @@ export class StudioCtx extends WithDbCtx {
       arenaType,
       arenaUuidOrNameOrPath: arenaUuidOrName,
       threadId,
-      copilotChat,
+      copilotChat: this.isCopilotChatOpen,
     });
 
     if (replace) {
@@ -2224,24 +2232,28 @@ export class StudioCtx extends WithDbCtx {
   private async handleInitialRoute() {
     // initialize initialFocusPreference first, which handleRouteChange depends on
     const focusPreference = await this.appCtx.api.getStorageItem(
-      this.mkFocusPreferenceKey()
+      this.mkFocusPreferenceKey(),
     );
     if (!isNil(focusPreference)) {
       this.focusPreference.set(focusPreference === "true");
     }
 
     const location = this.appCtx.history.location;
-    const searchParams = new URLSearchParams(location.search);
-    const prompt = searchParams.get(SEARCH_PROMPT);
+    await this.handleRouteChange(location);
+
+    // 'prompt' is prefilled from marketing site AI landing page, which opens up
+    // Plasmic AI chat and auto-submits the prompt.
+    const prompt = new URLSearchParams(location.search).get(SEARCH_PROMPT);
     if (prompt) {
-      await this.createCopilotPageWithPrompt("Copilot", prompt);
-    } else {
-      await this.handleRouteChange(location);
+      spawn(
+        this.appCtx.topFrameApi?.openCopilotChat({ prompt, mode: "starter" }),
+      );
     }
   }
 
   private async handleRouteChange(location: Location) {
     const match = parseProjectLocation(location);
+    this._isCopilotChatOpen.set(!!match?.copilotChat);
     if (match) {
       const {
         branchName,
@@ -2261,7 +2273,7 @@ export class StudioCtx extends WithDbCtx {
           await this.handleArenaChange(
             arenaType,
             arenaUuidOrNameOrPath,
-            threadId
+            threadId,
           );
         }
       }
@@ -2273,7 +2285,7 @@ export class StudioCtx extends WithDbCtx {
   private async handleBranchChange(
     branchName: string,
     branchVersion: string,
-    branchRevision?: string
+    branchRevision?: string,
   ) {
     const currentBranchName = this.dbCtx().branchInfo?.name ?? MainBranchId;
     const currentBranchVersion =
@@ -2292,7 +2304,7 @@ export class StudioCtx extends WithDbCtx {
     let branch: ApiBranch | undefined = undefined;
     if (branchName !== MainBranchId) {
       const branches = await this.appCtx.api.listBranchesForProject(
-        this.siteInfo.id
+        this.siteInfo.id,
       );
       branch = branches.branches.find((b) => b.name === branchName);
       if (!branch) {
@@ -2308,7 +2320,7 @@ export class StudioCtx extends WithDbCtx {
     if (branchRevision) {
       const { rev } = await this.appCtx.api.getProjectRevision(
         this.siteInfo.id,
-        branchRevision
+        branchRevision,
       );
       versionOrRevision = rev;
       editMode = false;
@@ -2323,7 +2335,7 @@ export class StudioCtx extends WithDbCtx {
         const resp = await this.appCtx.api.getPkgVersionMeta(
           pkg.id,
           branchVersion,
-          branch?.id
+          branch?.id,
         );
         versionOrRevision = resp.pkg;
         editMode = false; // cannot edit when viewing previous pkg version
@@ -2345,7 +2357,7 @@ export class StudioCtx extends WithDbCtx {
     arenaType: ArenaType | undefined,
     arenaName: string | undefined,
     threadId: string | undefined,
-    opts?: StudioChangeOpts
+    opts?: StudioChangeOpts,
   ) {
     return this.change(() => {
       const currentArena = this.currentArena;
@@ -2371,7 +2383,7 @@ export class StudioCtx extends WithDbCtx {
         const targetArena = getArenaByNameOrUuidOrPath(
           this.site,
           arenaName,
-          arenaType
+          arenaType,
         );
         if (!targetArena) {
           // Arena is missing/invalid. Focus on the first arena.
@@ -2415,13 +2427,13 @@ export class StudioCtx extends WithDbCtx {
       subjectInfo.ownerComponent,
       subjectInfo.subject,
       subjectInfo.variants,
-      threadId
+      threadId,
     );
     const focusedViewSet = this.focusedViewCtx();
     if (focusedViewSet) {
       this.commentsCtx.handleOpenCommentThreadDialog(
         commentThread.id,
-        focusedViewSet
+        focusedViewSet,
       );
       if (!skipZoomOnFocus) {
         await this.tryZoomToFitSelection();
@@ -2437,7 +2449,7 @@ export class StudioCtx extends WithDbCtx {
     arena: AnyArena | null,
     opts?: {
       noFocusedModeChange?: boolean;
-    }
+    },
   ) {
     try {
       // Stop any active animation previews before switching arenas
@@ -2496,13 +2508,13 @@ export class StudioCtx extends WithDbCtx {
             const focusedMode = !this.canEditProject()
               ? false
               : isDedicatedArena(prevArena)
-              ? !!prevArena._focusedFrame
-              : this.focusPreference.get() ?? this.siteInfo.hasAppAuth;
+                ? !!prevArena._focusedFrame
+                : (this.focusPreference.get() ?? this.siteInfo.hasAppAuth);
             if (focusedMode) {
               const newFocusedFrame = setFocusedFrame(this.site, arena);
               ensureActivatedScreenVariantsForFrameByWidth(
                 this.site,
-                newFocusedFrame
+                newFocusedFrame,
               );
             }
           }
@@ -2553,7 +2565,7 @@ export class StudioCtx extends WithDbCtx {
       }
       return info.isBackground ? "background" : "cached";
     },
-    { name: "getArenaStatus" }
+    { name: "getArenaStatus" },
   );
 
   addArena(prefix?: string) {
@@ -2574,7 +2586,7 @@ export class StudioCtx extends WithDbCtx {
     }
     if (this.arenaViewStates.size > DEVFLAGS.liveArenas) {
       const entries = Array.from<[AnyArena, ArenaViewInfo]>(
-        this.arenaViewStates.entries()
+        this.arenaViewStates.entries(),
       );
       // Evict background arenas before user-visited ones, so they can't evict arenas the
       // user is actively visiting. Background arenas are not evicted outright so repeated
@@ -2587,7 +2599,7 @@ export class StudioCtx extends WithDbCtx {
           ([_arena, info]) => (info.isBackground ? 0 : 1),
           ([_arena, info]) => info.lastAccess,
         ],
-        ["asc", "asc"]
+        ["asc", "asc"],
       )
         .slice(0, this.arenaViewStates.size - DEVFLAGS.liveArenas)
         .filter(([arena, _info]) => arena !== this.pinnedBackgroundArena);
@@ -2618,11 +2630,11 @@ export class StudioCtx extends WithDbCtx {
       plumeTemplateId?: string;
       insertableTemplateInfo?: InsertableTemplateComponentExtraInfo;
       noSwitchArena?: boolean;
-    }
+    },
   ) {
     assert(
       type === ComponentType.Plain || type === ComponentType.Page,
-      "component should be plain or page"
+      "component should be plain or page",
     );
 
     const frame =
@@ -2636,20 +2648,20 @@ export class StudioCtx extends WithDbCtx {
           this.projectDependencyManager.plumeSite,
           plumeTemplateId,
           name,
-          true
+          true,
         );
         syncPlumeComponent(this, comp).match(
           (x) => x,
           (e) => {
             throw e;
-          }
+          },
         );
         return comp;
       } else if (insertableTemplateInfo) {
         const { component: comp, seenFonts } = cloneInsertableTemplateComponent(
           this.site,
           insertableTemplateInfo,
-          this.projectDependencyManager.plumeSite
+          this.projectDependencyManager.plumeSite,
         );
         postInsertableTemplate(this, seenFonts);
         return comp;
@@ -2692,7 +2704,7 @@ export class StudioCtx extends WithDbCtx {
   // This only sets the high level focus for the studio, i.e. viewCtx and frame.
   private setHighLevelFocusOnly(
     viewCtx: ViewCtx | undefined,
-    frame: ArenaFrame | undefined
+    frame: ArenaFrame | undefined,
   ) {
     const curFocusedViewCtx = this.focusedViewCtx();
     if (curFocusedViewCtx && (viewCtx !== curFocusedViewCtx || frame)) {
@@ -2760,7 +2772,7 @@ export class StudioCtx extends WithDbCtx {
   async getViewCtxForComponent(
     component: Component,
     variants?: VariantCombo,
-    opts?: { threadId?: string }
+    opts?: { threadId?: string },
   ): Promise<ViewCtx> {
     const threadId = opts?.threadId;
 
@@ -2775,13 +2787,13 @@ export class StudioCtx extends WithDbCtx {
       const arenasToSearch = isFrameComponent(component)
         ? this.site.arenas
         : this.currentArena
-        ? [this.currentArena]
-        : [];
+          ? [this.currentArena]
+          : [];
 
       let match: { arena: AnyArena; frame: ArenaFrame } | undefined;
       for (const arena of arenasToSearch) {
         const baseFrame = getArenaFrames(arena).find(
-          (frame) => frame.container.component === component
+          (frame) => frame.container.component === component,
         );
         if (baseFrame) {
           const frame = variants?.length
@@ -2822,7 +2834,7 @@ export class StudioCtx extends WithDbCtx {
                   threadId,
                 }) ?? this.currentArena;
               return ok(switchedArena);
-            })
+            }),
           )
         : this.currentArena;
 
@@ -2833,11 +2845,11 @@ export class StudioCtx extends WithDbCtx {
     const baseFrame = getComponentArenaBaseFrame(arena);
     const hasVariants = !!variants?.length;
     const arenaDetails = hasVariants
-      ? this.getArenaFrameForSetOfVariants(arena, variants) ??
+      ? (this.getArenaFrameForSetOfVariants(arena, variants) ??
         this.getComponentFrameForSetOfVariantsInCustomArenas(
           arena.component,
-          variants
-        )
+          variants,
+        ))
       : null;
     const frame = arenaDetails?.frame ?? baseFrame;
 
@@ -2851,7 +2863,7 @@ export class StudioCtx extends WithDbCtx {
             vcontroller.onToggleTargetingOfActiveVariants();
             return ok();
           },
-          { noUndoRecord: true }
+          { noUndoRecord: true },
         );
       }
       // In focus mode, there's guaranteed to be only one visible ViewCtx, so always use that.
@@ -2874,7 +2886,7 @@ export class StudioCtx extends WithDbCtx {
 
     if (!viewCtx) {
       throw new Error(
-        `Could not get ViewCtx for component "${component.name}".`
+        `Could not get ViewCtx for component "${component.name}".`,
       );
     }
 
@@ -2887,7 +2899,7 @@ export class StudioCtx extends WithDbCtx {
    */
   tryGetLiveViewCtxForComponent(component: Component): ViewCtx | undefined {
     return this.viewCtxs.find(
-      (vc) => !vc.isDisposed && vc.component === component
+      (vc) => !vc.isDisposed && vc.component === component,
     );
   }
 
@@ -2914,13 +2926,13 @@ export class StudioCtx extends WithDbCtx {
    * if none exists. Frame components live in mixed arenas; others use their
    * dedicated arena. */
   private resolveArenaFrameForComponent(
-    component: Component
+    component: Component,
   ): { arena: AnyArena; frame: ArenaFrame } | undefined {
     if (isFrameComponent(component)) {
       // Frame components only exist in mixed arenas, find the arena owning its frame.
       for (const mixedArena of this.site.arenas) {
         const match = getArenaFrames(mixedArena).find(
-          (f) => f.container.component === component
+          (f) => f.container.component === component,
         );
         if (match) {
           return { arena: mixedArena, frame: match };
@@ -2957,7 +2969,7 @@ export class StudioCtx extends WithDbCtx {
    */
   private async loadBackgroundViewCtxForComponent(
     component: Component,
-    opts?: { timeoutMs?: number }
+    opts?: { timeoutMs?: number },
   ): Promise<{ viewCtx: ViewCtx; arena: AnyArena } | undefined> {
     const existing = this.tryGetLiveViewCtxForComponent(component);
     if (existing) {
@@ -2978,7 +2990,7 @@ export class StudioCtx extends WithDbCtx {
     const viewCtx = await withTimeout(
       this.awaitViewCtxForFrame(frame),
       `Timed out waiting for component "${component.name}" to render`,
-      timeoutMs
+      timeoutMs,
     );
     return { viewCtx, arena };
   }
@@ -2991,12 +3003,12 @@ export class StudioCtx extends WithDbCtx {
   withBackgroundViewCtxForComponent<T>(
     component: Component,
     cb: (viewCtx: ViewCtx) => Promise<T>,
-    opts?: { timeoutMs?: number }
+    opts?: { timeoutMs?: number },
   ): Promise<T | undefined> {
     return this.serializeBackgroundRead(async () => {
       const resolved = await this.loadBackgroundViewCtxForComponent(
         component,
-        opts
+        opts,
       );
       if (!resolved) {
         return undefined;
@@ -3015,7 +3027,7 @@ export class StudioCtx extends WithDbCtx {
     component: Component,
     tpl: TplNode,
     variants?: VariantCombo,
-    threadId?: string
+    threadId?: string,
   ) {
     const viewCtx = await this.getViewCtxForComponent(component, variants, {
       threadId,
@@ -3023,9 +3035,17 @@ export class StudioCtx extends WithDbCtx {
     viewCtx.setStudioFocusByTpl(tpl);
   }
 
+  async setStudioFocusOnVariants(component: Component, variants: VariantCombo) {
+    const viewCtx = await this.getViewCtxForComponent(component, variants);
+    this.switchRightTab(RightTabKey.component);
+    if (!this.focusedMode) {
+      this.tryZoomToFitFrame(viewCtx.arenaFrame());
+    }
+  }
+
   getArenaFrameForSetOfVariants(
     arena: AnyArena,
-    variants: VariantCombo
+    variants: VariantCombo,
   ): { arena: AnyArena; frame: ArenaFrame } | undefined {
     const frames = getArenaFrames(arena);
     const components = new Set<Component>();
@@ -3039,14 +3059,14 @@ export class StudioCtx extends WithDbCtx {
     for (const component of components) {
       const allComponentVariantsMap = keyBy(
         allComponentVariants(component),
-        (v) => v.uuid
+        (v) => v.uuid,
       );
       const allGlobalVariantsMap = keyBy(
         allGlobalVariants(this.site, {
           includeDeps: "direct",
           excludeInactiveScreenVariants: true,
         }),
-        (v) => v.uuid
+        (v) => v.uuid,
       );
 
       for (const frame of frames) {
@@ -3055,7 +3075,7 @@ export class StudioCtx extends WithDbCtx {
             frame,
             variants,
             allComponentVariantsMap,
-            allGlobalVariantsMap
+            allGlobalVariantsMap,
           )
         ) {
           return { arena, frame };
@@ -3068,18 +3088,18 @@ export class StudioCtx extends WithDbCtx {
 
   getComponentFrameForSetOfVariantsInCustomArenas(
     component: Component,
-    variants: VariantCombo
+    variants: VariantCombo,
   ): { arena: AnyArena; frame: ArenaFrame } | undefined {
     const allComponentVariantsMap = keyBy(
       allComponentVariants(component),
-      (v) => v.uuid
+      (v) => v.uuid,
     );
     const allGlobalVariantsMap = keyBy(
       allGlobalVariants(this.site, {
         includeDeps: "direct",
         excludeInactiveScreenVariants: true,
       }),
-      (v) => v.uuid
+      (v) => v.uuid,
     );
     const customArenas = this.getSortedMixedArenas();
     for (const customArena of customArenas) {
@@ -3091,7 +3111,7 @@ export class StudioCtx extends WithDbCtx {
               customArenaFrame,
               variants,
               allComponentVariantsMap,
-              allGlobalVariantsMap
+              allGlobalVariantsMap,
             )
           ) {
             return { arena: customArena, frame: customArenaFrame };
@@ -3123,41 +3143,21 @@ export class StudioCtx extends WithDbCtx {
     this._showCommentsPanel.set(!this.showCommentsPanel);
   }
 
-  private _showUiCopilot = observable.box(false);
+  private _isCopilotChatOpen = observable.box(false);
 
-  get showUiCopilot() {
-    return this._showUiCopilot.get();
+  get isCopilotChatOpen() {
+    return this._isCopilotChatOpen.get();
   }
 
-  copilotStarterPrompt = "";
-
-  openUiCopilotDialog(isOpen: boolean) {
-    this._showUiCopilot.set(isOpen);
-  }
-
-  private _preferredAiOutputFormat = observable.box<AiOutputFormat>("json");
-
-  /**
-   * Serialization format an AI agent prefers for copilot tool output, declared
-   * via `window.PLASMIC_AI_TOOLS.identify`. Defaults to JSON.
-   */
-  preferredAiOutputFormat(): AiOutputFormat {
-    return this._preferredAiOutputFormat.get();
-  }
-
-  setPreferredAiOutputFormat(format: AiOutputFormat) {
-    this._preferredAiOutputFormat.set(format);
-  }
-
-  private _xLeftPaneWidth = observable.box(LEFT_PANE_INIT_WIDTH);
+  readonly paneSizes = new StudioPaneSizes();
   get leftPaneWidth() {
     if (!this.leftTabKey) {
       return 0;
     }
-    return this._xLeftPaneWidth.get();
+    return this.paneSizes.leftWidth;
   }
   set leftPaneWidth(width: number) {
-    this._xLeftPaneWidth.set(width);
+    this.paneSizes.leftWidth = width;
   }
 
   private _xLeftTabKey: IObservableValue<LeftTabKey | undefined> =
@@ -3168,15 +3168,14 @@ export class StudioCtx extends WithDbCtx {
   }
   private _xRightTabKey = observable.box<RightTabKey | undefined>(undefined);
   private lastElementRightTabKey:
-    | Extract<RightTabKey, RightTabKey.style | RightTabKey.settings>
-    | undefined;
+    Extract<RightTabKey, RightTabKey.style | RightTabKey.settings> | undefined;
   get rightTabKey() {
     return this._xRightTabKey.get();
   }
 
   switchLeftTab(
     tabKey: LeftTabKey | undefined,
-    opts?: { highlight?: boolean }
+    opts?: { highlight?: boolean },
   ) {
     if (tabKey) {
       this.lastLeftTabKey = tabKey;
@@ -3238,7 +3237,7 @@ export class StudioCtx extends WithDbCtx {
   };
 
   private _projectSearchInputRef = observable.box(
-    React.createRef<HTMLInputElement>()
+    React.createRef<HTMLInputElement>(),
   );
 
   get projectSearchInputRef() {
@@ -3248,7 +3247,7 @@ export class StudioCtx extends WithDbCtx {
   focusOnProjectSearchInput() {
     when(
       () => !!this.projectSearchInputRef.current,
-      () => this.projectSearchInputRef.current?.focus()
+      () => this.projectSearchInputRef.current?.focus(),
     );
   }
 
@@ -3291,12 +3290,12 @@ export class StudioCtx extends WithDbCtx {
   shouldHideUIOverlay(includeResizing = true): boolean {
     return Boolean(
       this.freestyleState() ||
-        this.dragInsertState() ||
-        this.isResizingFocusedArenaFrame ||
-        !this.showDevControls ||
-        this.screenshotting ||
-        this.isTransforming() ||
-        (includeResizing && this.isResizeDragging)
+      this.dragInsertState() ||
+      this.isResizingFocusedArenaFrame ||
+      !this.showDevControls ||
+      this.screenshotting ||
+      this.isTransforming() ||
+      (includeResizing && this.isResizeDragging),
     );
   }
 
@@ -3324,19 +3323,6 @@ export class StudioCtx extends WithDbCtx {
     return this._showStackOfParents.get();
   }
 
-  shouldShowArenaFrame = (arenaChild: ArenaChild) => {
-    if (!this.isDevMode) {
-      return false;
-    }
-
-    if (!isKnownArenaFrame(arenaChild)) {
-      return false;
-    }
-
-    const currentArenaFrames = getArenaFrames(this.currentArena);
-    return currentArenaFrames?.includes(arenaChild);
-  };
-
   async getPreviewInitialViewCtx() {
     const arena = ensure(this.currentArena, "current arena must be non null");
     const focusedVc = this.focusedViewCtx();
@@ -3345,7 +3331,7 @@ export class StudioCtx extends WithDbCtx {
     }
     const children = getArenaFrames(arena);
     return await this.awaitViewCtxForFrame(
-      ensure(children[0], "you must have at least one arena frame")
+      ensure(children[0], "you must have at least one arena frame"),
     );
   }
 
@@ -3407,6 +3393,7 @@ export class StudioCtx extends WithDbCtx {
   isMetaDown = () => this.keyDown[StudioCtx.META];
   isCtrlDown = () => this.keyDown[StudioCtx.CTRL];
   isAltDown = () => this.keyDown[StudioCtx.ALT];
+
   isKeyDown = (which: number) => this.keyDown[which];
 
   tryUpdateKeyboardStatus = (e: MouseEvent) => {
@@ -3433,7 +3420,7 @@ export class StudioCtx extends WithDbCtx {
   // Managing the component presets modal
   //
   private _presetsModalComponent = observable.box<CodeComponent | undefined>(
-    undefined
+    undefined,
   );
   getPresetsModalComponent(): CodeComponent | undefined {
     return this._presetsModalComponent.get();
@@ -3446,6 +3433,26 @@ export class StudioCtx extends WithDbCtx {
   }
   getCurrentTeam(): ApiTeam | undefined {
     return this.appCtx.getAllTeams().find((t) => t.id === this.siteInfo.teamId);
+  }
+
+  pastDuePhase = computedFn(() => {
+    const sub = this.siteInfo.teamSubscription;
+    // Observe time so an open Studio tab locks when its grace period ends.
+    return sub?.subscriptionStatus === "past_due"
+      ? getPastDuePhase(sub, Temporal.Instant.fromEpochMilliseconds(now(1000)))
+      : null;
+  });
+
+  pastDueAlert() {
+    if (!canUserEditProject(this.appCtx.selfInfo, this.siteInfo)) {
+      return null;
+    }
+    const phase = this.pastDuePhase();
+    return phase === "blocked"
+      ? AlertSpec.PastDueBlocked
+      : phase === "grace"
+        ? AlertSpec.PastDueGrace
+        : null;
   }
 
   //
@@ -3519,7 +3526,7 @@ export class StudioCtx extends WithDbCtx {
   async readClipboardForPaste(): Promise<ReadableClipboard> {
     try {
       const clipboardData = await this.appCtx.api.readNavigatorClipboard(
-        this.clipboardAction
+        this.clipboardAction,
       );
       return ReadableClipboard.fromData(clipboardData);
     } catch (e) {
@@ -3541,35 +3548,46 @@ export class StudioCtx extends WithDbCtx {
       this.appCtx.appConfig.branching ||
       (this.siteInfo.teamId &&
         this.appCtx.appConfig.branchingTeamIds.includes(
-          this.siteInfo.teamId
+          this.siteInfo.teamId,
         )) ||
       (team?.parentTeamId &&
         this.appCtx.appConfig.branchingTeamIds.includes(team.parentTeamId))
     );
   }
 
-  showDataTokens() {
-    return this.appCtx.appConfig.dataTokens;
-  }
-
   //
   // Copilot
   //
-  uiCopilotEnabled(): boolean {
-    const team = this.appCtx.teams.find((t) => t.id === this.siteInfo.teamId);
-    return (
-      // enableUiCopilot flag is false by default and overridden for plasmic users only,
-      // we will enable it when we decide to release this feature to all user
-      this.appCtx.appConfig.enableUiCopilot ||
-      (!!team && checkIsOrgOnPaidTierOrTrial(team))
+  chatCopilotEnabled(): boolean {
+    if (
+      !this.canEditProject() ||
+      !isChatCopilotEnabled(this.appCtx.appConfig, this.getCurrentUiConfig())
+    ) {
+      return false;
+    }
+
+    return canUseChatCopilot(
+      this.appCtx.selfInfo?.email,
+      this.appCtx.teams.find((t) => t.id === this.siteInfo.teamId),
+      this.appCtx.appConfig,
+      this.siteInfo.teamSubscription,
     );
   }
 
-  chatCopilotEnabled() {
+  queryMigrationCopilotEnabled(): boolean {
     return (
-      // enableUiCopilot flag is false by default and overridden for plasmic users only,
-      // we will enable it when we decide to release this feature to all user
-      this.appCtx.appConfig.enableChatCopilot
+      this.canEditProject() &&
+      isQueryMigrationCopilotEnabled(
+        this.appCtx.appConfig,
+        this.getCurrentUiConfig(),
+      )
+    );
+  }
+
+  codeCopilotEnabled(): boolean {
+    return isCodeCopilotEnabled(
+      this.appCtx.appConfig,
+      this.getCurrentUiConfig(),
     );
   }
 
@@ -3580,7 +3598,7 @@ export class StudioCtx extends WithDbCtx {
     const accessLevel = getAccessLevelToResource(
       { type: "project", resource: this.siteInfo },
       this.appCtx.selfInfo,
-      this.siteInfo.perms
+      this.siteInfo.perms,
     );
     return accessLevelRank(accessLevel) >= accessLevelRank("commenter");
   }
@@ -3607,9 +3625,7 @@ export class StudioCtx extends WithDbCtx {
   showInlineAddDrawer = () => this._showInlineAddDrawer.get();
   setShowInlineAddDrawer = (show: boolean) => {
     this._showInlineAddDrawer.set(show);
-    if (this.appCtx.appConfig.insert2022Q4) {
-      this._showAddDrawer.set(show);
-    }
+    this._showAddDrawer.set(show);
   };
 
   //
@@ -3644,7 +3660,7 @@ export class StudioCtx extends WithDbCtx {
     const newFocusedFrame = setFocusedFrame(
       this.site,
       currentArena,
-      this.focusedContentFrame()
+      this.focusedContentFrame(),
     );
     ensureActivatedScreenVariantsForFrameByWidth(this.site, newFocusedFrame);
     this.setStudioFocusOnFrame({ frame: newFocusedFrame, autoZoom: false });
@@ -3686,17 +3702,21 @@ export class StudioCtx extends WithDbCtx {
    * Note `undefined` is a valid value and means there is no focus preference.
    */
   private readonly focusPreference = observable.box<boolean | undefined>(
-    undefined
+    undefined,
   );
 
   getDataSource = memoize((sourceId: string) =>
-    this.appCtx.api.getDataSourceById(sourceId)
+    this.appCtx.api.getDataSourceById(sourceId).catch((dataSourceErr) => {
+      // Don't cache rejections, so a transient failure can be retried.
+      this.getDataSource.cache.delete(sourceId);
+      throw dataSourceErr;
+    }),
   );
 
   refreshFetchedDataFromPlasmicQuery = (invalidateKey?: string) => {
     this.mutateDataOp(invalidateKey);
     this.viewCtxs.forEach((vc) =>
-      vc?.refreshFetchedDataFromPlasmicQuery(invalidateKey)
+      vc?.refreshFetchedDataFromPlasmicQuery(invalidateKey),
     );
     // Also refresh the data for the current window, so we update data from DataSourceOpPicker preview
     const maybeExistingMutateAllKeysFn = (window as any).__SWRMutateAllKeys;
@@ -3736,7 +3756,7 @@ export class StudioCtx extends WithDbCtx {
     if (this.contentEditorMode) {
       return mergeUiConfigs(
         this.siteInfo.uiConfig,
-        this.siteInfo.contentCreatorConfig
+        this.siteInfo.contentCreatorConfig,
       );
     } else {
       return mergeUiConfigs(this.siteInfo.uiConfig);
@@ -3766,30 +3786,6 @@ export class StudioCtx extends WithDbCtx {
     }
   }
 
-  // Component thumbnail management
-
-  private _thumbnailsCache: ObservableMap<string, [string, number]> =
-    observable.map(new Map());
-
-  saveThumbnail = (componentUuid: string, thumbnail: string) => {
-    this._thumbnailsCache.set(componentUuid, [thumbnail, Date.now()]);
-  };
-
-  getCachedThumbnail = (componentUuid: string) => {
-    return this._thumbnailsCache.get(componentUuid)?.[0];
-  };
-
-  hasCachedThumbnail = (componentUuid: string) => {
-    const cachedThumbnail = this._thumbnailsCache.get(componentUuid);
-    if (
-      !cachedThumbnail ||
-      Date.now() - cachedThumbnail[1] > THUMBNAIL_DURATION
-    ) {
-      return false;
-    }
-    return true;
-  };
-
   //
   // Managing the Variants switcher drawer
   //
@@ -3815,16 +3811,8 @@ export class StudioCtx extends WithDbCtx {
     return this._$canvasClipper()[0] as HTMLElement | undefined;
   }
 
-  private canvas() {
-    return ensureHTMLElt(this.maybeCanvas());
-  }
-
   private maybeCanvas() {
     return this._$canvas()[0];
-  }
-
-  private canvasScaler() {
-    return ensureHTMLElt(this.maybeCanvasScaler());
   }
 
   private maybeCanvasScaler() {
@@ -3881,7 +3869,7 @@ export class StudioCtx extends WithDbCtx {
   focusNextFrame() {
     const curFrame = maybe(this.focusedViewCtx(), (vc) => vc.arenaFrame());
     const frames = getArenaFrames(this.currentArena).filter(
-      (c): c is ArenaFrame => isKnownArenaFrame(c)
+      (c): c is ArenaFrame => isKnownArenaFrame(c),
     );
     const curIndex = curFrame ? frames.indexOf(curFrame) : undefined;
     const nextIndex =
@@ -3893,7 +3881,7 @@ export class StudioCtx extends WithDbCtx {
   focusPrevFrame() {
     const curFrame = maybe(this.focusedViewCtx(), (vc) => vc.arenaFrame());
     const frames = getArenaFrames(this.currentArena).filter(
-      (c): c is ArenaFrame => isKnownArenaFrame(c)
+      (c): c is ArenaFrame => isKnownArenaFrame(c),
     );
     const curIndex = curFrame ? frames.indexOf(curFrame) : undefined;
     const prevIndex =
@@ -3954,8 +3942,8 @@ export class StudioCtx extends WithDbCtx {
       this.viewportCtx!.scrollTo(
         new Pt(
           s.initScrollX + s.initScreenX - e.screenX,
-          s.initScrollY + s.initScreenY - e.screenY
-        )
+          s.initScrollY + s.initScreenY - e.screenY,
+        ),
       );
     return s !== undefined;
   };
@@ -3995,7 +3983,7 @@ export class StudioCtx extends WithDbCtx {
 
   private _ccRegistry = new CodeComponentsRegistry(
     window.parent,
-    getBuiltinComponentRegistrations()
+    getBuiltinComponentRegistrations(),
   );
 
   get codeComponentsRegistry() {
@@ -4017,7 +4005,7 @@ export class StudioCtx extends WithDbCtx {
   getCodeComponentsRegistration() {
     return [
       ...(swallow(() =>
-        this.codeComponentsRegistry.getRegisteredCodeComponents()
+        this.codeComponentsRegistry.getRegisteredCodeComponents(),
       ) ?? []),
       ...(swallow(() => this.hostLessRegistry.getRegisteredCodeComponents()) ??
         []),
@@ -4033,7 +4021,7 @@ export class StudioCtx extends WithDbCtx {
 
   getCodeComponentMeta(comp: Component) {
     return this.getCodeComponentsRegistration().find(
-      ({ meta }) => meta.name === comp.name
+      ({ meta }) => meta.name === comp.name,
     )?.meta;
   }
 
@@ -4042,7 +4030,7 @@ export class StudioCtx extends WithDbCtx {
       const key = token.regKey;
       return (
         swallow(() =>
-          this.codeComponentsRegistry.getRegisteredTokensMap().get(key)
+          this.codeComponentsRegistry.getRegisteredTokensMap().get(key),
         ) ||
         swallow(() => this.hostLessRegistry.getRegisteredTokensMap().get(key))
       );
@@ -4062,7 +4050,7 @@ export class StudioCtx extends WithDbCtx {
     const map = new Map([
       ...Array.from(this._ccRegistry.getRegisteredFunctionsMap().entries()),
       ...Array.from(
-        this.hostLessRegistry.getRegisteredFunctionsMap().entries()
+        this.hostLessRegistry.getRegisteredFunctionsMap().entries(),
       ),
     ]);
     if (DEVFLAGS.fnStubs) {
@@ -4080,6 +4068,19 @@ export class StudioCtx extends WithDbCtx {
     return map;
   }
 
+  // Call in the transaction that changes deps: arg order follows the bound params.
+  rebindRestoredFunctions() {
+    if (this.appCtx.appConfig.ccStubs || isHostLessPackage(this.site)) {
+      return;
+    }
+    const registered = swallow(() =>
+      this.codeComponentsRegistry.getRegisteredFunctionsMap(),
+    );
+    if (registered) {
+      rebindRestoredFunctions(this.site, registered);
+    }
+  }
+
   getRegisteredFunction(func: classes.CustomFunction) {
     return this.getRegisteredFunctionsMap().get(customFunctionId(func));
   }
@@ -4093,9 +4094,6 @@ export class StudioCtx extends WithDbCtx {
   }
 
   private _traitRegistry = new TraitRegistry(window.parent);
-  get traitRegistry() {
-    return this._traitRegistry;
-  }
   getRegisteredTraits() {
     return this._traitRegistry.getRegisteredTraits();
   }
@@ -4153,7 +4151,7 @@ export class StudioCtx extends WithDbCtx {
   private handleWheelScroll = (
     e: WheelEvent,
     _topClientX: number,
-    _topClientY: number
+    _topClientY: number,
   ) => {
     const [deltaX, deltaY] =
       PLATFORM === "osx" || !e.shiftKey
@@ -4208,7 +4206,7 @@ export class StudioCtx extends WithDbCtx {
   private handleWheelZoom = (
     e: WheelEvent,
     topClientX: number,
-    topClientY: number
+    topClientY: number,
   ) => {
     e.preventDefault();
     e.stopPropagation();
@@ -4282,7 +4280,7 @@ export class StudioCtx extends WithDbCtx {
     this.viewportCtx!.scaleAtFixedPt(
       scale,
       zoomState.scalerPt,
-      zoomState.clientPt
+      zoomState.clientPt,
     );
   };
 
@@ -4315,15 +4313,50 @@ export class StudioCtx extends WithDbCtx {
       return undefined;
     }
     const scalerRect = this.viewportCtx!.clientToScaler(
-      Box.fromRect(clientRect)
+      Box.fromRect(clientRect),
     ).rect();
     return scalerRect;
+  }
+
+  /**
+   * Like {@link getArenaFrameScalerRect}, but measured from layout, so it
+   * doesn't depend on the current scale or scroll (e.g. mid-zoom).
+   */
+  private getArenaFrameLayoutScalerBox(frame: ArenaFrame): Box | undefined {
+    if (frame.left != null && frame.top != null) {
+      // Absolutely laid out, so we always know the scaler box
+      return new Box(frame.top, frame.left, frame.width, getFrameHeight(frame));
+    }
+
+    const frameElt = this.getFrameElement(frame);
+    const scalerElt = this.maybeCanvasScaler();
+    if (!frameElt || !scalerElt) {
+      return undefined;
+    }
+
+    // offsetLeft/offsetTop are relative to offsetParent and ignore CSS
+    // transforms, so sum them up to the (absolutely positioned) scaler.
+    let left = 0;
+    let top = 0;
+    let elt: Element | null = frameElt;
+    while (elt && elt !== scalerElt) {
+      if (!(elt instanceof HTMLElement)) {
+        return undefined;
+      }
+      left += elt.offsetLeft;
+      top += elt.offsetTop;
+      elt = elt.offsetParent;
+    }
+    if (elt !== scalerElt) {
+      return undefined;
+    }
+    return new Box(top, left, frameElt.offsetWidth, frameElt.offsetHeight);
   }
 
   /** Returns element of frame if rendered and visible. */
   private getFrameElement(frame: ArenaFrame) {
     const frameElt = document.querySelector(
-      `[data-frame-id="${frame.uid}"]`
+      `[data-frame-id="${frame.uid}"]`,
     ) as HTMLElement | null;
     if (
       frameElt &&
@@ -4350,19 +4383,13 @@ export class StudioCtx extends WithDbCtx {
       return;
     }
 
-    viewportCtx.zoomToScalerBox(
-      Box.zero().withSizeOfPt(viewportCtx.arenaScalerSize()),
-      {
-        maxScale: 1,
-        minPadding: {
-          left: DEFAULT_ZOOM_PADDING + this.getArenaGridLabelsWidth(),
-          right: DEFAULT_ZOOM_PADDING,
-          top: DEFAULT_ZOOM_PADDING,
-          bottom: DEFAULT_ZOOM_PADDING,
-        },
-        ignoreHeight: this.focusedMode,
-      }
-    );
+    viewportCtx.zoomToFitArena({
+      frameScalerBoxes: getArenaFrames(arena).map((frame) =>
+        this.getArenaFrameLayoutScalerBox(frame),
+      ),
+      rowLabelWidths: this.getArenaGridLabelWidths(arena),
+      focusedMode: this.focusedMode,
+    });
   }
 
   async tryZoomToFitSelection() {
@@ -4439,21 +4466,20 @@ export class StudioCtx extends WithDbCtx {
     }
   }
 
-  private getArenaGridLabelsWidth() {
-    const arenaGridLabels = getGridRowLabels(this.currentArena);
-
-    if (arenaGridLabels.length === 0) {
-      return 0;
-    }
-
-    const longestLabel = maxBy(arenaGridLabels, (it) => it.length) ?? "";
-
-    const labelClassNames = cn(
-      gridFramesLayoutStyles.rowLabel,
-      gridFramesLayoutStyles.rowLabelInner
+  /** Widths of row labels whose row has an artboard, in client pixels. */
+  private getArenaGridLabelWidths(arena: AnyArena): number[] {
+    const labelElts = document.querySelectorAll<HTMLElement>(
+      `.canvas-editor__frames[data-arena-uid="${arena.uid}"] .${CSS.escape(
+        gridFramesLayoutStyles.rowLabelInner,
+      )}`,
     );
-
-    return getTextWidth(longestLabel, labelClassNames);
+    return Array.from(labelElts)
+      .filter((elt) =>
+        elt
+          .closest(`.${CSS.escape(gridFramesLayoutStyles.rowLabel)}`)
+          ?.parentElement?.querySelector("[data-frame-id]"),
+      )
+      .map((elt) => elt.offsetWidth);
   }
 
   readonly multiplayerCtx = new MultiplayerCtx(this);
@@ -4561,14 +4587,14 @@ export class StudioCtx extends WithDbCtx {
                 };
                 spawn(api.emit("view", data));
               },
-              { name: "StudioCtx.syncView", delay: 200 }
+              { name: "StudioCtx.syncView", delay: 200 },
             );
           }
           this.watchPlayerDispose = autorun(
             () => {
               if (this.watchPlayerId) {
                 const playerData = this.multiplayerCtx.getPlayerDataById(
-                  this.watchPlayerId
+                  this.watchPlayerId,
                 );
                 if (!playerData) {
                   this.setWatchPlayerId(null);
@@ -4584,7 +4610,7 @@ export class StudioCtx extends WithDbCtx {
                 spawn(this.goToPlayer(this.watchPlayerId, true));
               }
             },
-            { name: "StudioCtx.watchPlayer", delay: 200 }
+            { name: "StudioCtx.watchPlayer", delay: 200 },
           );
         }
       },
@@ -4608,7 +4634,7 @@ export class StudioCtx extends WithDbCtx {
         const currentBranchId = this.branchInfo()?.id ?? null;
 
         console.log(
-          `Project ${data.projectId} updated to revision ${revisionNum}`
+          `Project ${data.projectId} updated to revision ${revisionNum}`,
         );
 
         // Append revision to the list if it's from the current branch
@@ -4633,7 +4659,7 @@ export class StudioCtx extends WithDbCtx {
               await this.fetchUpdatesWatch();
             } else if (this.isAtTip) {
               console.log(
-                `Edit lock stolen.  pendingSavedRevisionNum is ${this.pendingSavedRevisionNum} but got ${revisionNum}`
+                `Edit lock stolen.  pendingSavedRevisionNum is ${this.pendingSavedRevisionNum} but got ${revisionNum}`,
               );
               this.alertBannerState.set(AlertSpec.ConcurrentEdit);
               await this.changeUnsafe(() => (this.isAtTip = false));
@@ -4676,7 +4702,7 @@ export class StudioCtx extends WithDbCtx {
     };
 
     const eventNames = Object.keys(
-      eventListeners
+      eventListeners,
     ) as (keyof ServerToClientEvents)[];
 
     this.listeningForSocketEvents = true;
@@ -4736,7 +4762,7 @@ export class StudioCtx extends WithDbCtx {
       } else {
         // Else make network call for branches
         const { branches } = await this.appCtx.api.listBranchesForProject(
-          this.siteInfo.id
+          this.siteInfo.id,
         );
         branch = branches.find((b) => (b.id = branchId));
         if (!branch) {
@@ -4750,14 +4776,14 @@ export class StudioCtx extends WithDbCtx {
       await this.loadVersion(
         undefined /* undefined loads latest version */,
         true,
-        branch
+        branch,
       );
     }
 
     const arena = getArenaByNameOrUuidOrPath(
       this.site,
       arenaInfo.uuidOrName,
-      arenaInfo.type
+      arenaInfo.type,
     );
     if (!arena) {
       return; // Give up on watching player
@@ -4775,7 +4801,7 @@ export class StudioCtx extends WithDbCtx {
       },
       {
         noUndoRecord: true,
-      }
+      },
     );
     if (changeResult.isErr()) {
       return; // Give up on watching player
@@ -4787,7 +4813,7 @@ export class StudioCtx extends WithDbCtx {
     const selection = playerData?.viewInfo?.selectionInfo;
     const arenaFrame = selection
       ? getArenaFrames(arena).find(
-          (frame) => frame.uuid === selection.selectableFrameUuid
+          (frame) => frame.uuid === selection.selectableFrameUuid,
         )
       : undefined;
     if (!arenaFrame) {
@@ -4801,19 +4827,7 @@ export class StudioCtx extends WithDbCtx {
     }
   }
 
-  private _focusedBottomModalIndex = observable.box<number | undefined>();
-
-  get focusedBottomModalIndex() {
-    return this._focusedBottomModalIndex.get();
-  }
-
-  setFocusedBottomModalIndex(v: number | undefined) {
-    this._focusedBottomModalIndex.set(v);
-  }
-
-  isBottomModalFocused() {
-    return this.focusedBottomModalIndex != null;
-  }
+  readonly bottomPanel = new BottomPanelState(this.paneSizes);
 
   //
   // Manage undo / redo
@@ -4830,9 +4844,9 @@ export class StudioCtx extends WithDbCtx {
 
   async undo() {
     assert(!this._isChanging, "isChanging should be false");
-    if (this.isBottomModalFocused()) {
-      // If the bottom modal is open, the user was more likely trying to undo
-      // some settings there and not in Studio.
+    if (this.bottomPanel.focused) {
+      // If the user is working in the bottom panel, they were more likely trying to undo some
+      // settings there and not in Studio.
       return;
     }
     if (this.undoLog.canUndo()) {
@@ -4847,7 +4861,7 @@ export class StudioCtx extends WithDbCtx {
 
   async redo() {
     assert(!this._isChanging, "isChanging should be false");
-    if (this.isBottomModalFocused()) {
+    if (this.bottomPanel.focused) {
       return;
     }
     if (this.undoLog.canRedo()) {
@@ -4865,7 +4879,7 @@ export class StudioCtx extends WithDbCtx {
 
   private async restoreUndoRecordInternal(type: "undo" | "redo") {
     const previousComponentCtxs = new Map<ViewCtx, ComponentCtx | null>(
-      this.viewCtxs.map((vc) => tuple(vc, vc.currentComponentCtx()))
+      this.viewCtxs.map((vc) => tuple(vc, vc.currentComponentCtx())),
     );
     const vcToSpotlightAndVariantsInfo = new Map<
       ViewCtx,
@@ -4874,7 +4888,7 @@ export class StudioCtx extends WithDbCtx {
 
     const restoreStudioView = (view: ViewStateSnapshot) => {
       const focusedArena = getSiteArenas(this.site).find(
-        (it) => it === view.focusedArena
+        (it) => it === view.focusedArena,
       );
 
       if (!focusedArena) {
@@ -4947,7 +4961,7 @@ export class StudioCtx extends WithDbCtx {
         }
         const vc = ensure(
           sc.tryGetViewCtxForFrame(frame),
-          "should find viewctx for this frame"
+          "should find viewctx for this frame",
         );
         console.log("Restoring VC");
         // Restore VC before doing post-change fixes
@@ -4963,7 +4977,7 @@ export class StudioCtx extends WithDbCtx {
 
           // Make sure focused tpls have the right variant settings
           fixupChrome(sc);
-        })
+        }),
       );
 
       sc.addToChangeRecords(record.changes);
@@ -5029,7 +5043,7 @@ export class StudioCtx extends WithDbCtx {
       interactiveModeChanged?: boolean;
       previousComponentCtx: ComponentCtx | null | undefined;
       previousVcInfo: SpotlightAndVariantsInfo | null | undefined;
-    }
+    },
   ) {
     if (!vc.valState().maybeValGlobalRoot()) {
       // If this frame has never been evaluated before, then evaluate.
@@ -5089,10 +5103,10 @@ export class StudioCtx extends WithDbCtx {
     const frame = vc
       ? vc.arenaFrame()
       : arena &&
-        curFocusedFrame &&
-        getArenaFrames(arena).includes(curFocusedFrame)
-      ? curFocusedFrame
-      : undefined;
+          curFocusedFrame &&
+          getArenaFrames(arena).includes(curFocusedFrame)
+        ? curFocusedFrame
+        : undefined;
     // If the element is invisible, then retain the focusedTpl.
     const nextFocusedTpl =
       (vc && vc.nextFocusedTpl()) ||
@@ -5107,8 +5121,8 @@ export class StudioCtx extends WithDbCtx {
           .slice()
           .map((f) => f.clone())
       : frame
-      ? [new RootComponentVariantFrame(frame)]
-      : undefined;
+        ? [new RootComponentVariantFrame(frame)]
+        : undefined;
 
     return {
       focusedArena: arena,
@@ -5130,7 +5144,7 @@ export class StudioCtx extends WithDbCtx {
   //
   private _pointerState: PointerState = "move";
   private _freestyleState = observable.box<FreestyleState | undefined>(
-    undefined
+    undefined,
   );
   setFreestyleState(state: FreestyleState | undefined) {
     this.setDragInsertState(undefined);
@@ -5150,23 +5164,23 @@ export class StudioCtx extends WithDbCtx {
         return this.setFreestyleState(undefined);
       case "rect":
         return this.setFreestyleState(
-          new FreestyleState(INSERTABLES_MAP.box as AddTplItem)
+          new FreestyleState(INSERTABLES_MAP.box as AddTplItem),
         );
       case "stack":
         return this.setFreestyleState(
-          new FreestyleState(INSERTABLES_MAP.stack as AddTplItem)
+          new FreestyleState(INSERTABLES_MAP.stack as AddTplItem),
         );
       case "hstack":
         return this.setFreestyleState(
-          new FreestyleState(INSERTABLES_MAP.hstack as AddTplItem)
+          new FreestyleState(INSERTABLES_MAP.hstack as AddTplItem),
         );
       case "vstack":
         return this.setFreestyleState(
-          new FreestyleState(INSERTABLES_MAP.vstack as AddTplItem)
+          new FreestyleState(INSERTABLES_MAP.vstack as AddTplItem),
         );
       case "text":
         return this.setFreestyleState(
-          new FreestyleState(INSERTABLES_MAP.text as AddTplItem)
+          new FreestyleState(INSERTABLES_MAP.text as AddTplItem),
         );
     }
   }
@@ -5176,7 +5190,7 @@ export class StudioCtx extends WithDbCtx {
   // is selected on the canvas)
   //
   private _dragInsertState = observable.box<DragInsertState | undefined>(
-    undefined
+    undefined,
   );
   setDragInsertState(state: DragInsertState | undefined) {
     if (state) {
@@ -5226,8 +5240,6 @@ export class StudioCtx extends WithDbCtx {
     return this._isTransformingObject.get();
   }
 
-  public splitsStatusChanges = new Map<string, string>();
-
   //
   // Dealing with generating CSS styles used by all frames
   //
@@ -5276,7 +5288,10 @@ export class StudioCtx extends WithDbCtx {
       const canvasCtx = viewCtx.canvasCtx;
       this.styleMgr.upsertStyleSheets(canvasCtx.$doc()[0], viewCtx.component);
     },
-    playAnimationPreview: (tpl: TplNode, animations: Animation[]) => {
+    playAnimationPreview: (
+      tpl: TplNode,
+      animations: ReadonlyArray<Animation>,
+    ) => {
       return this.styleMgr.playAnimationPreview(tpl, animations);
     },
     stopAnimationPreview: (tpl: TplNode) => {
@@ -5292,7 +5307,7 @@ export class StudioCtx extends WithDbCtx {
   //
   async tryInsertTplItem(
     item: AddTplItem,
-    opts?: ExtraInfoOpts
+    opts?: ExtraInfoOpts,
   ): Promise<TplNode | null> {
     const vc = this.focusedViewCtx();
     if (!vc) {
@@ -5311,14 +5326,12 @@ export class StudioCtx extends WithDbCtx {
 
     // If inserting a template, then insert at innermost main-content-slot, or else root.
     const tryGetInsertableTemplateTarget = ():
-      | TplNode
-      | SlotSelection
-      | undefined => {
+      TplNode | SlotSelection | undefined => {
       const tpls = flattenTpls(vc.currentComponent().tplTree).reverse();
       for (const tpl of tpls) {
         if (isTplComponent(tpl)) {
           const slotParam = tpl.component.params.find(
-            (p) => p.isMainContentSlot
+            (p) => p.isMainContentSlot,
           );
           if (slotParam) {
             // Found it!
@@ -5345,13 +5358,11 @@ export class StudioCtx extends WithDbCtx {
 
     const getTargetLoc = (): [
       TplNode | SlotSelection | undefined,
-      InsertRelLoc[]
+      InsertRelLoc[],
     ] => {
-      if (this.appCtx.appConfig.mainContentSlots) {
-        const sel = maybe(vc.focusedTpl(), tryGetMainContentSlotTarget);
-        if (sel) {
-          return [sel, [InsertRelLoc.append]];
-        }
+      const sel = maybe(vc.focusedTpl(), tryGetMainContentSlotTarget);
+      if (sel) {
+        return [sel, [InsertRelLoc.append]];
       }
       // This is a hacky way to identify that the item is an insertable template.
       if (
@@ -5384,7 +5395,7 @@ export class StudioCtx extends WithDbCtx {
       return null;
     }
     return await this.changeUnsafe(() =>
-      vc.getViewOps().tryInsertInsertableSpec(item, locs[0], extraInfo, target)
+      vc.getViewOps().tryInsertInsertableSpec(item, locs[0], extraInfo, target),
     );
   }
 
@@ -5403,10 +5414,10 @@ export class StudioCtx extends WithDbCtx {
 
   customFunctionsSchema = computedFn((): DataPickerTypesSchema => {
     const registeredFunctionsMap = new Map(
-      this.getRegisteredFunctions().map((f) => [registeredFunctionId(f), f])
+      this.getRegisteredFunctions().map((f) => [registeredFunctionId(f), f]),
     );
     const getCustomFunctionDeclaration = (
-      customFunction: classes.CustomFunction
+      customFunction: classes.CustomFunction,
     ) => {
       const registeredTypeToTs = (type: any): string => {
         if (Array.isArray(type)) {
@@ -5422,7 +5433,7 @@ export class StudioCtx extends WithDbCtx {
         }
       };
       const meta = registeredFunctionsMap.get(
-        customFunctionId(customFunction)
+        customFunctionId(customFunction),
       )?.meta;
       let documentation = "";
       if (meta?.description) {
@@ -5465,7 +5476,7 @@ export class StudioCtx extends WithDbCtx {
                   ? `${p}: any`
                   : `${p.isRestParameter ? "..." : ""}${p.name}${
                       p.isOptional ? "?" : ""
-                    }: ${registeredTypeToTs(p.type)}`
+                    }: ${registeredTypeToTs(p.type)}`,
               )
               .join(", ")
           : `...args: any[]`
@@ -5482,8 +5493,8 @@ export class StudioCtx extends WithDbCtx {
             ? ""
             : ".default"
           : lib.importType === "namespace"
-          ? ""
-          : `.${lib.namedImport}`
+            ? ""
+            : `.${lib.namedImport}`
       }`;
     };
     // Subscribe to changes to `installedHostLessPkgs` so the schema is updated
@@ -5494,7 +5505,7 @@ export class StudioCtx extends WithDbCtx {
     });
     return {
       $$: `{
-        ${withoutNils([
+        ${[
           ...[
             ...allCustomFunctions(this.site)
               .map(({ customFunction }) => customFunction)
@@ -5504,8 +5515,8 @@ export class StudioCtx extends WithDbCtx {
                 allCustomFunctions(this.site)
                   .map(({ customFunction }) => customFunction)
                   .filter((f) => !!f.namespace),
-                (f) => f.namespace
-              )
+                (f) => f.namespace,
+              ),
             ),
           ].map((functionOrGroup) =>
             !Array.isArray(functionOrGroup)
@@ -5513,17 +5524,19 @@ export class StudioCtx extends WithDbCtx {
               : `${functionOrGroup[0].namespace}: {
                 ${functionOrGroup
                   .map((customFunction) =>
-                    getCustomFunctionDeclaration(customFunction)
+                    getCustomFunctionDeclaration(customFunction),
                   )
                   .join(";\n")}
-              }`
+              }`,
           ),
           ...allCodeLibraries(this.site).map(({ codeLibrary }) =>
-            getCodeLibraryDeclaration(codeLibrary)
+            getCodeLibraryDeclaration(codeLibrary),
           ),
-        ]).join(";\n")}}`,
+        ]
+          .filter(isNonNil)
+          .join(";\n")}}`,
       [extraTsFilesSymbol]: this.getRegisteredLibraries().flatMap(
-        (lib) => lib.meta.files
+        (lib) => lib.meta.files,
       ),
     };
   });
@@ -5558,14 +5571,14 @@ export class StudioCtx extends WithDbCtx {
     }
     const params = extractParamsFromPagePath(newPath);
     for (let i = 0; i < params.length; i++) {
-      if (params[i].startsWith("...") && i !== params.length - 1) {
+      if (isCatchallParam(params[i]) && i !== params.length - 1) {
         notification.error({
           message: "Catch-all path slugs must be the last slug in the path",
         });
         return;
       }
     }
-    if (params.some((p) => p.startsWith("..."))) {
+    if (params.some((p) => isCatchallParam(p))) {
       // catch all routes only supported if host is greater than
       // 1.0.186
       const hostVersion = getRootSubHostVersion();
@@ -5586,17 +5599,17 @@ export class StudioCtx extends WithDbCtx {
       this.tplMgr().changePagePath(page, newPath);
       this.maybeWarnPathChange(
         newPath,
-        ensure(page.pageMeta, "page should have pageMeta").path
+        ensure(page.pageMeta, "page should have pageMeta").path,
       );
     });
   };
 
-  tryChangePageMeta = async (
+  tryChangePageMeta = (
     page: Component,
     key: "title" | "canonical",
-    value: string | classes.TemplatedString | null
+    value: string | classes.TemplatedString | null,
   ) => {
-    return this.changeUnsafe(() => {
+    return this.changeSpawn(() => {
       if (!page.pageMeta) {
         return;
       }
@@ -5604,11 +5617,11 @@ export class StudioCtx extends WithDbCtx {
     });
   };
 
-  tryChangePageMetaDescription = async (
+  tryChangePageMetaDescription = (
     page: Component,
-    value: string | classes.TemplatedString
+    value: string | classes.TemplatedString,
   ) => {
-    return this.changeUnsafe(() => {
+    return this.changeSpawn(() => {
       if (!page.pageMeta) {
         return;
       }
@@ -5616,11 +5629,11 @@ export class StudioCtx extends WithDbCtx {
     });
   };
 
-  tryChangePageMetaImage = async (
+  tryChangePageMetaImage = (
     page: Component,
-    value: string | classes.ImageAssetRef | classes.TemplatedString | null
+    value: string | classes.ImageAssetRef | classes.TemplatedString | null,
   ) => {
-    return this.changeUnsafe(() => {
+    return this.changeSpawn(() => {
       if (!page.pageMeta) {
         return;
       }
@@ -5631,28 +5644,32 @@ export class StudioCtx extends WithDbCtx {
   // When adding a data query from a shortcut (such as from the DataPicker)
   // we set it here so the component query section can auto-open it.
   private _newlyAddedQuery = observable.box<
-    classes.ComponentDataQuery | undefined
+    classes.ComponentDataQuery | classes.ComponentServerQuery | undefined
   >();
 
   get newlyAddedQuery() {
     return this._newlyAddedQuery.get();
   }
 
-  set newlyAddedQuery(v: classes.ComponentDataQuery | undefined) {
+  set newlyAddedQuery(
+    v: classes.ComponentDataQuery | classes.ComponentServerQuery | undefined,
+  ) {
     this._newlyAddedQuery.set(v);
   }
 
   // When adding an event handler we set it here so the interaction section modal can auto-open it.
-  private _newlyAddedEventHandlerKey = observable.box<
-    EventHandlerKeyType | undefined
+  private _newlyAddedEventHandler = observable.box<
+    { tpl: TplNode; key: EventHandlerKeyType } | undefined
   >();
 
-  get newlyAddedEventHandlerKey() {
-    return this._newlyAddedEventHandlerKey.get();
+  get newlyAddedEventHandler() {
+    return this._newlyAddedEventHandler.get();
   }
 
-  set newlyAddedEventHandlerKey(v: EventHandlerKeyType | undefined) {
-    this._newlyAddedEventHandlerKey.set(v);
+  set newlyAddedEventHandler(
+    v: { tpl: TplNode; key: EventHandlerKeyType } | undefined,
+  ) {
+    this._newlyAddedEventHandler.set(v);
   }
 
   //
@@ -5661,8 +5678,11 @@ export class StudioCtx extends WithDbCtx {
 
   /** Throttled function that performs a save. */
   private asyncSaver: AsyncCallable;
-  /** Timer ID that regularly checks if we are dirty, and if so, performs a save */
-  private asyncSaverTimer: number;
+  /**
+   * Timer ID that regularly checks if we are dirty, and if so, performs a save.
+   * Undefined if the StudioCtx was created with `autoSave: false`.
+   */
+  private asyncSaverTimer: number | undefined;
   /**
    * Change counter, incremented on each meaningful change (change that requires
    * a save).  This is how we can detect if we are dirty and need to save
@@ -5784,15 +5804,17 @@ export class StudioCtx extends WithDbCtx {
 
       const changes: RecordedChanges = mergeRecordedChanges(
         ...this._changeRecords,
-        this._queuedUnloggedChanges
+        this._queuedUnloggedChanges,
       );
       assert(
         this._changeRecords.length ===
           changeCounterBeingSaved - this._savedChangeCounter,
-        "changeRecords should have exactly the amount os changes since it was saved last"
+        "changeRecords should have exactly the amount os changes since it was saved last",
       );
-      const { changesBundle, toDeleteIids, allIids, modifiedComponentIids } =
-        this.bundleChanges(changes.changes, incremental);
+      const { changesBundle, toDeleteIids, allIids } = this.bundleChanges(
+        changes.changes,
+        incremental,
+      );
 
       if (!DEVFLAGS.skipInvariants) {
         try {
@@ -5822,17 +5844,16 @@ export class StudioCtx extends WithDbCtx {
             incremental: incremental,
             toDeleteIids,
             branchId: this.dbCtx().branchInfo?.id,
-            modifiedComponentIids,
           }),
           "Saving project revision timed out",
           // Two-minute timeout
-          120 * 1000
+          120 * 1000,
         );
         this.dbCtx().revisionNum++;
         // We can clear the change records as they have already been saved
         this._changeRecords.splice(
           0,
-          changeCounterBeingSaved - this._savedChangeCounter
+          changeCounterBeingSaved - this._savedChangeCounter,
         );
         this._savedIids.clear();
         allIids.forEach((iid) => this._savedIids.add(iid));
@@ -5851,7 +5872,7 @@ export class StudioCtx extends WithDbCtx {
         if (e.name === "ProjectRevisionError") {
           return await withTimeout(
             this.fetchUpdates(),
-            "Sync with latest updates timed out"
+            "Sync with latest updates timed out",
           ).then(async () => {
             await this.refreshRevisions();
             return this.trySave(preferIncremental);
@@ -5895,7 +5916,7 @@ export class StudioCtx extends WithDbCtx {
           // Even if no save has been committed yet, the request could be
           // fulfilled afterwards, so we will just discard the local changes.
           const notificationKey = mkShortId();
-          notification.warn({
+          notification.warning({
             message: "Failed to sync project",
             description: `Loading latest changes...`,
             duration: 0,
@@ -5903,7 +5924,7 @@ export class StudioCtx extends WithDbCtx {
             closeIcon: null,
           });
           await this.loadVersion(undefined, true).finally(() =>
-            notification.close(notificationKey)
+            notification.destroy(notificationKey),
           );
           return SaveResult.TimedOut;
         } else {
@@ -5957,7 +5978,7 @@ export class StudioCtx extends WithDbCtx {
         } catch (e) {
           logChangedNodes(
             "Bundle type error! Changed nodes:\n",
-            changes.changes
+            changes.changes,
           );
           throw e;
         }
@@ -5985,7 +6006,7 @@ export class StudioCtx extends WithDbCtx {
 
   private checkIfMatchesSlowBundle(
     bundle: DeepReadonly<Bundle>,
-    changes: ModelChange[]
+    changes: ModelChange[],
   ) {
     const reportFastBundleError = (e: Error) => {
       logChangedNodes("Fast Bundle Error! Changed Nodes:\n", changes);
@@ -5995,26 +6016,26 @@ export class StudioCtx extends WithDbCtx {
     const slowBundle = this.bundler().bundle(
       this.site,
       this.siteInfo.id,
-      this.appCtx.lastBundleVersion
+      this.appCtx.lastBundleVersion,
     );
     try {
       const printVal = (val: any) => JSON.stringify(val, undefined, 2);
       const missingIids = [...Object.keys(slowBundle.map)].filter(
-        (iid) => !(iid in bundle.map)
+        (iid) => !(iid in bundle.map),
       );
       if (missingIids.length > 0) {
         console.log(
           missingIids
             .map(
               (iid) =>
-                `Missing IID ${iid}, value: ${printVal(slowBundle.map[iid])}`
+                `Missing IID ${iid}, value: ${printVal(slowBundle.map[iid])}`,
             )
-            .join("\n")
+            .join("\n"),
         );
       }
       assert(missingIids.length === 0, `Fast Bundle is missing instances`);
       const mismatchingIids = Object.keys(bundle.map).filter(
-        (iid) => !isEqual(bundle.map[iid], slowBundle.map[iid])
+        (iid) => !isEqual(bundle.map[iid], slowBundle.map[iid]),
       );
       if (mismatchingIids.length > 0) {
         console.log(
@@ -6022,30 +6043,30 @@ export class StudioCtx extends WithDbCtx {
             .map(
               (iid) =>
                 `Mismatching IID ${iid}. Received: ${printVal(
-                  bundle.map[iid]
-                )}\nExpected: ${printVal(slowBundle.map[iid])}`
+                  bundle.map[iid],
+                )}\nExpected: ${printVal(slowBundle.map[iid])}`,
             )
-            .join("\n")
+            .join("\n"),
         );
       }
       assert(
         mismatchingIids.length === 0,
-        `Fast Bundle has mismatching instances`
+        `Fast Bundle has mismatching instances`,
       );
       assert(
         arrayEqIgnoreOrder(bundle.deps, slowBundle.deps),
         `Different deps array. Received: ${printVal(
-          bundle.deps
-        )}\nExpected: ${printVal(slowBundle.deps)}`
+          bundle.deps,
+        )}\nExpected: ${printVal(slowBundle.deps)}`,
       );
       assert(
         bundle.root === slowBundle.root,
         `Different root! Received: ${bundle.root},` +
-          ` Expected: ${slowBundle.root}`
+          ` Expected: ${slowBundle.root}`,
       );
     } catch (e) {
       reportFastBundleError(
-        new Error("FastBundle error - didn't match slow bundle!\n" + e.message)
+        new Error("FastBundle error - didn't match slow bundle!\n" + e.message),
       );
     }
   }
@@ -6055,7 +6076,7 @@ export class StudioCtx extends WithDbCtx {
       site: this.bundler().bundle(
         this.site,
         this.siteInfo.id,
-        this.appCtx.lastBundleVersion
+        this.appCtx.lastBundleVersion,
       ),
     };
   }
@@ -6066,12 +6087,11 @@ export class StudioCtx extends WithDbCtx {
    **/
   bundleChanges(
     allChanges: ModelChange[],
-    incremental?: boolean
+    incremental?: boolean,
   ): {
     changesBundle: DeepReadonly<Bundle>;
     toDeleteIids: string[];
     allIids: string[];
-    modifiedComponentIids: string[];
   } {
     const persistentChanges = filterPersistentChanges(allChanges);
 
@@ -6080,14 +6100,14 @@ export class StudioCtx extends WithDbCtx {
         return this.bundler().bundle(
           this.site,
           this.siteInfo.id,
-          this.appCtx.lastBundleVersion
+          this.appCtx.lastBundleVersion,
         );
       }
 
       const _bundle: DeepReadonly<Bundle> = this.bundler().fastBundle(
         this.site,
         this.siteInfo.id,
-        persistentChanges.map((change) => change.changeNode)
+        persistentChanges.map((change) => change.changeNode),
       );
 
       if (!DEVFLAGS.skipInvariants && Math.random() < 0.1) {
@@ -6105,7 +6125,6 @@ export class StudioCtx extends WithDbCtx {
         changesBundle: bundle,
         toDeleteIids: [],
         allIids,
-        modifiedComponentIids: [],
       };
     }
 
@@ -6118,15 +6137,14 @@ export class StudioCtx extends WithDbCtx {
       }
     });
 
-    const modifiedComponentIids = new Set<string>();
-    // Updated Iids and modified components
+    // Updated Iids
     persistentChanges.forEach((change) => {
       const { inst, field } = change.changeNode;
       const addr = this.bundler().addrOf(inst);
       if (addr) {
         assert(
           addr.uuid === this.siteInfo.id,
-          "addr uuid should be the same as site info id"
+          "addr uuid should be the same as site info id",
         );
         if (bundle.map[addr.iid]) {
           if (!map[addr.iid]) {
@@ -6135,28 +6153,17 @@ export class StudioCtx extends WithDbCtx {
           map[addr.iid][field] = bundle.map[addr.iid][field];
         }
       }
-      if (this.appCtx.appConfig.incrementalObservables) {
-        change.path?.forEach((path) => {
-          if (classes.isKnownComponent(path.inst) && path.field === "tplTree") {
-            const compAddr = this.bundler().addrOf(path.inst);
-            if (compAddr) {
-              modifiedComponentIids.add(compAddr.iid);
-            }
-          }
-        });
-      }
     });
 
     // Deleted Iids
     const toDeleteIids = [...this._savedIids.keys()].filter(
-      (iid) => !(iid in bundle.map)
+      (iid) => !(iid in bundle.map),
     );
 
     return {
       changesBundle: { ...bundle, map },
       toDeleteIids,
       allIids,
-      modifiedComponentIids: Array.from(modifiedComponentIids),
     };
   }
 
@@ -6175,9 +6182,8 @@ export class StudioCtx extends WithDbCtx {
   revisions = observable.array<MinimalRevisionInfo>([], { deep: false });
 
   async refreshRevisions(revisionNumGt?: number) {
-    const newRevisions = await this.listUnpublishedProjectRevisions(
-      revisionNumGt
-    );
+    const newRevisions =
+      await this.listUnpublishedProjectRevisions(revisionNumGt);
 
     if (revisionNumGt) {
       // Prepend only new revisions to existing ones
@@ -6198,7 +6204,7 @@ export class StudioCtx extends WithDbCtx {
       : undefined;
     assert(
       (versionOrRevision.branchId ?? null) === (branch?.id ?? null),
-      () => `Can only revert to a version of the same branch`
+      () => `Can only revert to a version of the same branch`,
     );
 
     if (isPkgVersionInfoMeta(versionOrRevision)) {
@@ -6211,7 +6217,7 @@ export class StudioCtx extends WithDbCtx {
       await this.appCtx.api.revertProjectToRevision(
         this.siteInfo.id,
         versionOrRevision.id,
-        branch?.id
+        branch?.id,
       );
     }
 
@@ -6230,7 +6236,7 @@ export class StudioCtx extends WithDbCtx {
         },
         {
           noUndoRecord: true,
-        }
+        },
       );
     } else {
       // Switch to latest version of branch.
@@ -6252,7 +6258,7 @@ export class StudioCtx extends WithDbCtx {
   private async loadVersion(
     versionOrRevision?: PkgVersionInfoMeta | ProjectRevision,
     editMode?: boolean,
-    branch?: ApiBranch
+    branch?: ApiBranch,
   ) {
     const hideLoadingMsg = message.loading("Loading...", 0);
     const branchChanged = branch?.id !== this.branchInfo()?.id;
@@ -6262,7 +6268,9 @@ export class StudioCtx extends WithDbCtx {
       runInAction(() => {
         // Disable saves while we load
         this.editMode = false;
-        this.alertBannerState.set(editMode ? null : AlertSpec.ViewOld);
+        this.alertBannerState.set(
+          editMode ? this.pastDueAlert() : AlertSpec.ViewOld,
+        );
         this.setHighLevelFocusOnly(undefined, undefined); // Hide the focused box
       });
       const {
@@ -6276,7 +6284,7 @@ export class StudioCtx extends WithDbCtx {
             await this.appCtx.api.getPkgVersion(
               versionOrRevision.pkgId,
               versionOrRevision.version,
-              branch?.id
+              branch?.id,
             );
           return {
             bundle: pkg.model,
@@ -6287,13 +6295,13 @@ export class StudioCtx extends WithDbCtx {
           const { rev, depPkgs: _depPkgs } =
             await this.appCtx.api.getProjectRevision(
               this.siteInfo.id,
-              versionOrRevision.id
+              versionOrRevision.id,
             );
           return {
             rev,
             bundle: getBundle(
               rev,
-              parseBundle(rev).version ?? this.appCtx.lastBundleVersion
+              parseBundle(rev).version ?? this.appCtx.lastBundleVersion,
             ),
             depPkgs: _depPkgs,
             revisionNum: rev.revision,
@@ -6303,7 +6311,7 @@ export class StudioCtx extends WithDbCtx {
             this.siteInfo.id,
             {
               branchId: branch?.id,
-            }
+            },
           );
           return {
             bundle: getBundle(rev, this.appCtx.lastBundleVersion),
@@ -6318,7 +6326,7 @@ export class StudioCtx extends WithDbCtx {
           newBundler,
           this.siteInfo.id,
           bundle,
-          depPkgs
+          depPkgs,
         );
         this.appCtx.bundler = newBundler;
         this.dbCtx().setSite(site, branch, versionOrRevision);
@@ -6327,9 +6335,9 @@ export class StudioCtx extends WithDbCtx {
             this.appCtx,
             this.siteInfo,
             depPkgVersions.filter((dep): dep is ProjectDependency =>
-              isKnownProjectDependency(dep)
-            )
-          )
+              isKnownProjectDependency(dep),
+            ),
+          ),
         );
         this.projectDependencyManager.syncDirectDeps();
         this.pruneInvalidViewCtxs();
@@ -6424,7 +6432,7 @@ export class StudioCtx extends WithDbCtx {
     this.undoLog = new UndoLog(
       this.site,
       this.recorder,
-      this._serverUpdatesSummary
+      this._serverUpdatesSummary,
     );
     // handleRouteChange will create the first undo record
   }
@@ -6436,7 +6444,7 @@ export class StudioCtx extends WithDbCtx {
    * @param opts - if mainBranchOnly is true, only return releases from the main branch
    **/
   async getProjectReleases(
-    opts = { mainBranchOnly: false }
+    opts = { mainBranchOnly: false },
   ): Promise<PkgVersionInfoMeta[]> {
     const projectId = this.siteInfo.id;
     const appCtx = this.appCtx;
@@ -6450,7 +6458,7 @@ export class StudioCtx extends WithDbCtx {
    *
    **/
   async listUnpublishedProjectRevisions(
-    revisionNumGt?: number
+    revisionNumGt?: number,
   ): Promise<ProjectRevision[]> {
     const projectId = this.siteInfo.id;
     const appCtx = this.appCtx;
@@ -6459,99 +6467,118 @@ export class StudioCtx extends WithDbCtx {
       appCtx,
       projectId,
       branchId,
-      revisionNumGt
+      revisionNumGt,
     );
-  }
-
-  async hasChangesSinceLastPublish() {
-    if (this.releases.length <= 0) {
-      return true;
-    }
-
-    const latestRelease = ensure(
-      asOne(this.releases),
-      "should have at least one release"
-    );
-    const { rev: latestPublishedRev } =
-      await this.appCtx.api.getProjectRevWithoutData(
-        this.siteInfo.id,
-        ensure(
-          latestRelease.revisionId,
-          "latest release should have revisionId"
-        ),
-        latestRelease.branch?.id
-      );
-
-    return latestPublishedRev.revision !== this.dbCtx().revisionNum;
   }
 
   async getLatestVersion(
     latestPublishedRevId: string | undefined,
-    branchId: string | undefined
+    branchId: string | undefined,
   ) {
     return latestPublishedRevId
       ? await this.appCtx.api.getProjectRevWithoutData(
           this.siteInfo.id,
-          ensure(latestPublishedRevId, "latestPublishedRevId must exist"),
-          branchId
+          latestPublishedRevId,
+          branchId,
         )
       : { rev: null };
   }
-  /**
-   * Given the current revision number, calculate the correct next
-   * version number based by comparing this.site with the latest release
-   **/
-  async calculateNextPublishVersion() {
-    const releases = await this.getProjectReleases();
 
-    // Defaulting to 0.0.1 as the initial version
-    if (releases.length <= 0) {
+  // Restoring a version can replace the site at the same revision number.
+  private publishComparisons = new WeakMap<
+    Site,
+    { key: string; result: Promise<NextPublishVersionResponse | undefined> }
+  >();
+
+  async calculateNextPublishVersion() {
+    const site = this.site;
+    const branchId = this.branchInfo()?.id;
+    const [latestRelease] = await this.getProjectReleases();
+    if (!latestRelease) {
       return {
         version: INITIAL_VERSION_NUMBER,
-        changeLog: extractSplitStatusDiff(this.site, () => SplitStatus.New),
+        changeLog: extractSplitStatusDiff(site, () => SplitStatus.New),
         releaseType: undefined,
       };
     }
 
-    // Get the latest release
-    const latestRelease = ensure(asOne(releases), "latestRelease should exist");
-    const { rev: latestPublishedRev } =
-      await this.appCtx.api.getProjectRevWithoutData(
-        this.siteInfo.id,
-        ensure(
-          latestRelease.revisionId,
-          "latestRelease should have revision id"
-        ),
-        latestRelease.branchId ?? undefined
-      );
-    if (latestPublishedRev.revision === this.dbCtx().revisionNum) {
-      return undefined;
-    }
-
+    const revisionNum = this.dbCtx().revisionNum;
     if (
       this.appCtx.appConfig.serverPublishProjectIds.includes(this.siteInfo.id)
     ) {
+      if (await this.isPublishedRevision(latestRelease, revisionNum)) {
+        return undefined;
+      }
       return this.appCtx.api.computeNextProjectVersion(this.siteInfo.id, {
-        revisionNum: this.dbCtx().revisionNum,
-        branchId: this.dbCtx().branchInfo?.id,
+        revisionNum,
+        branchId,
       });
     }
 
-    const latestPublishedPkg = await this.appCtx.api.getPkgVersion(
-      latestRelease.pkgId,
-      undefined,
-      latestRelease.branchId ?? undefined
-    );
+    const key = JSON.stringify([
+      branchId,
+      latestRelease.id,
+      revisionNum,
+      this._changeCounter,
+    ]);
+    const cached = this.publishComparisons.get(site);
+    if (cached?.key === key) {
+      return cached.result;
+    }
 
-    const bundler = new FastBundler();
-    const prevSite = unbundleProjectDependency(
-      bundler,
-      latestPublishedPkg.pkg,
-      latestPublishedPkg.depPkgs
-    ).projectDependency.site;
+    const result = this.compareWithPublishedVersion(
+      site,
+      latestRelease,
+      revisionNum,
+    );
+    this.publishComparisons.set(site, { key, result });
+    try {
+      return await result;
+    } catch (error) {
+      if (this.publishComparisons.get(site)?.result === result) {
+        this.publishComparisons.delete(site);
+      }
+      throw error;
+    }
+  }
+
+  private async isPublishedRevision(
+    latestRelease: PkgVersionInfoMeta,
+    revisionNum: number,
+  ) {
+    const { rev } = await this.getLatestVersion(
+      ensure(latestRelease.revisionId, "latestRelease should have revision id"),
+      latestRelease.branchId ?? undefined,
+    );
+    return rev?.revision === revisionNum;
+  }
+
+  private async compareWithPublishedVersion(
+    site: Site,
+    latestRelease: PkgVersionInfoMeta,
+    revisionNum: number,
+  ) {
+    if (await this.isPublishedRevision(latestRelease, revisionNum)) {
+      return undefined;
+    }
+    // A Blob shares the response bytes across frames until the host parses them.
+    const blob = await this.appCtx.api.getPkgVersionBlob(
+      latestRelease.pkgId,
+      latestRelease.version,
+      latestRelease.branchId ?? undefined,
+    );
+    const { pkg, depPkgs }: { pkg: PkgVersionInfo; depPkgs: PkgVersionInfo[] } =
+      await new Response(blob).json();
+    const bundler = new Bundler();
+    for (const dep of depPkgs) {
+      bundler.unbundle(dep.model, dep.id);
+    }
+    const prevSite = ensureKnownProjectDependency(
+      bundler.unbundleSnapshot(pkg.model),
+    ).site;
 
     // Compare the 2 sites to calculate a new semantic version
-    const changeLog = compareSites(prevSite, this.site);
+    const changeLog = compareSites(prevSite, site);
     const releaseType = calculateSemVer(changeLog);
     const version = semver.inc(latestRelease.version, releaseType);
     if (!version) {
@@ -6572,7 +6599,7 @@ export class StudioCtx extends WithDbCtx {
           pkg.id,
           {
             branchId,
-          }
+          },
         );
         return [...pkgVersionResp.pkgVersions];
       } else {
@@ -6583,12 +6610,12 @@ export class StudioCtx extends WithDbCtx {
       this.siteInfo.id,
       // undefined to get the latest revision
       undefined,
-      branchId ?? undefined
+      branchId ?? undefined,
     );
     const latestPublishedVersion = head(branchReleases);
     const { rev: latestPublishedRev } = await this.getLatestVersion(
       latestPublishedVersion?.revisionId,
-      latestPublishedVersion?.branchId ?? undefined
+      latestPublishedVersion?.branchId ?? undefined,
     );
     if (
       rev.revision > 1 &&
@@ -6606,7 +6633,7 @@ export class StudioCtx extends WithDbCtx {
     maybeTags?: string[],
     maybeDescription?: string,
     branchId?: BranchId,
-    opts?: { hostLessPackage?: boolean }
+    opts?: { hostLessPackage?: boolean },
   ): Promise<PublishResult> {
     // Use empty list as default tags
     const tags = maybeTags || [];
@@ -6639,7 +6666,25 @@ export class StudioCtx extends WithDbCtx {
 
     try {
       const projectId = this.siteInfo.id;
+      const revisionNum = this.dbCtx().revisionNum;
+      const comparedBranchId = this.branchInfo()?.id;
+      const changeCounter = this._changeCounter;
+      const site = this.site;
       const next = await this.calculateNextPublishVersion();
+      if (
+        site !== this.site ||
+        comparedBranchId !== this.branchInfo()?.id ||
+        !this.isAtTip
+      ) {
+        return PublishResult.OutOfDate;
+      }
+      if (
+        revisionNum !== this.dbCtx().revisionNum ||
+        changeCounter !== this._changeCounter
+      ) {
+        // A save or edit landed during comparison. Save and compare that revision.
+        return this.publish(tags, description, branchId, opts);
+      }
       if (!next) {
         console.log("Skipping publish, no new changes since last published");
         return PublishResult.SkipAlreadyPublished;
@@ -6649,19 +6694,19 @@ export class StudioCtx extends WithDbCtx {
         async () =>
           await this.appCtx.api.publishProject(
             projectId,
-            this.dbCtx().revisionNum,
+            revisionNum,
             next.version,
             tags,
             description,
             opts?.hostLessPackage,
-            branchId
+            branchId,
           ),
         {
           title: "Publishing is disabled",
           description:
             "This project belongs to a team that does not have enough seats. Increase the number of seats to perform this action.",
         },
-        true
+        true,
       );
       await mutate(calculateNextVersionKey(this));
       const newPkg = ensure(resp.pkg, "newPkg should exist");
@@ -6670,6 +6715,10 @@ export class StudioCtx extends WithDbCtx {
     } catch (e) {
       // TODO
       if (e instanceof PaywallError) {
+        if (e.type === "requireRole") {
+          notification.error({ message: e.message, duration: 0 });
+          return PublishResult.RolePaywallError;
+        }
         if (e.type === "requireTeam") {
           notification.error({
             message: personalProjectPaywallMessage,
@@ -6691,13 +6740,13 @@ export class StudioCtx extends WithDbCtx {
     pkgId: string,
     version: string,
     branchId: BranchId | null,
-    toMerge: Partial<PkgVersionInfo>
+    toMerge: Partial<PkgVersionInfo>,
   ) {
     const { pkg: updatedPkgVersion } = await this.appCtx.api.updatePkgVersion(
       pkgId,
       version,
       branchId,
-      toMerge
+      toMerge,
     );
     const newReleases = this.releases.slice().map((r) => {
       if (r.pkgId === pkgId && r.version === version) {
@@ -6744,8 +6793,8 @@ export class StudioCtx extends WithDbCtx {
     "global-context-notification-starters";
 
   closeGlobalContextNotificationForStarters() {
-    notification.close(
-      this.notificationKeyForGlobalContextNotificationStarters
+    notification.destroy(
+      this.notificationKeyForGlobalContextNotificationStarters,
     );
   }
 
@@ -6753,13 +6802,14 @@ export class StudioCtx extends WithDbCtx {
     const starterProject = this.appCtx.appConfig.starterSections
       .flatMap((starterSection) => starterSection.projects)
       .find(
-        (starter) => starter.baseProjectId === this.siteInfo.clonedFromProjectId
+        (starter) =>
+          starter.baseProjectId === this.siteInfo.clonedFromProjectId,
       );
     if (
       starterProject?.globalContextConfigs?.every((starterGlobalContext) => {
         const tpl = this.site.globalContexts.find(
           (globalContext) =>
-            globalContext.component.name === starterGlobalContext.name
+            globalContext.component.name === starterGlobalContext.name,
         );
         if (!tpl) {
           return false;
@@ -6767,10 +6817,10 @@ export class StudioCtx extends WithDbCtx {
         const params = getRealParams(tpl.component);
         return [...(starterGlobalContext.props ?? [])].every((prop) => {
           const maybeArg = tpl.vsettings[0].args.find(
-            (arg) => arg.param.variable.name === prop.name
+            (arg) => arg.param.variable.name === prop.name,
           );
           const maybeParam = params.find(
-            (param) => param.variable.name === prop.name
+            (param) => param.variable.name === prop.name,
           );
           let value: JsonValue | undefined = undefined;
           if (maybeArg) {
@@ -6790,7 +6840,7 @@ export class StudioCtx extends WithDbCtx {
         });
       };
 
-      notification.warn({
+      notification.warning({
         message: "Configure this project's dynamic data source",
         duration: null,
         description: (
@@ -6822,7 +6872,7 @@ export class StudioCtx extends WithDbCtx {
     if (!this.canEditBranch()) {
       this.alertBannerState.set(AlertSpec.ProtectedMainBranch);
     } else if (this.alertBannerState.get() === AlertSpec.ProtectedMainBranch) {
-      this.alertBannerState.set(null);
+      this.alertBannerState.set(this.pastDueAlert());
     }
   }
 
@@ -6836,7 +6886,7 @@ export class StudioCtx extends WithDbCtx {
       this.siteInfo.id,
       this.dbCtx().revisionNum,
       this.bundler().allUuids(),
-      this.branchInfo()?.id
+      this.branchInfo()?.id,
     );
     if (partial.needsReload) {
       await this.loadVersion();
@@ -6848,7 +6898,7 @@ export class StudioCtx extends WithDbCtx {
       const { data, depPkgs } = partial;
       await this.changeUnsafe(() => {
         depPkgs.forEach((dep) =>
-          taggedUnbundle(this.bundler(), dep.model, dep.id)
+          taggedUnbundle(this.bundler(), dep.model, dep.id),
         );
         this.bundler().unbundlePartial(JSON.parse(data), this.siteInfo.id);
         this.site.components.forEach((c) => {
@@ -6863,12 +6913,12 @@ export class StudioCtx extends WithDbCtx {
   private async fetchUpdates() {
     assert(
       !this._isChanging && !this._isUndoing,
-      "should not be changing nor undoing"
+      "should not be changing nor undoing",
     );
     await this.modelChangeQueue.push({ type: "fetchModelUpdates" });
     (this.modelChangeQueue as any).process();
     return drainQueue(this.modelChangeQueue).then(() =>
-      this.framesChanged.dispatch()
+      this.framesChanged.dispatch(),
     );
   }
 
@@ -6879,14 +6929,14 @@ export class StudioCtx extends WithDbCtx {
   private async fetchUpdatesInternal() {
     assert(
       !this._isChanging && !this._isUndoing,
-      "should not be changing nor undoing"
+      "should not be changing nor undoing",
     );
     const projectId = this.siteInfo.id;
     const updatedModel = await this.appCtx.api.getModelUpdates(
       projectId,
       this.dbCtx().revisionNum,
       this.bundler().allUuids(),
-      this.branchInfo()?.id
+      this.branchInfo()?.id,
     );
     if (updatedModel.needsReload) {
       await this.loadVersion(undefined, true, this.branchInfo());
@@ -6899,7 +6949,7 @@ export class StudioCtx extends WithDbCtx {
         const newCurrentArena = getArenaByNameOrUuidOrPath(
           this.site,
           getArenaName(this.currentArena),
-          getArenaType(this.currentArena)
+          getArenaType(this.currentArena),
         );
         if (newCurrentArena) {
           spawn(
@@ -6910,8 +6960,8 @@ export class StudioCtx extends WithDbCtx {
               },
               {
                 noUndoRecord: true,
-              }
-            )
+              },
+            ),
           );
         }
       }
@@ -6919,26 +6969,9 @@ export class StudioCtx extends WithDbCtx {
     }
     const hasUnsavedChanges = this.hasUnsavedChanges();
     if (updatedModel.data) {
-      const { data, depPkgs, deletedIids, modifiedComponentIids } =
-        updatedModel;
+      const { data, depPkgs, deletedIids } = updatedModel;
       try {
         this._isRefreshing = true;
-
-        if (this.appCtx.appConfig.incrementalObservables) {
-          this.dbCtx().maybeObserveComponents(
-            withoutNils(
-              modifiedComponentIids.map((c) => {
-                const compInst = this.bundler().objByAddr({
-                  uuid: projectId,
-                  iid: c,
-                });
-                return classes.isKnownComponent(compInst)
-                  ? compInst
-                  : undefined;
-              })
-            )
-          );
-        }
 
         const undoAndRecord = (changes: RecordedChanges) =>
           this.recorder.withRecording(() => undoChanges(changes.changes));
@@ -6946,26 +6979,24 @@ export class StudioCtx extends WithDbCtx {
         const { summary, styleChanges, allChanges } = runInAction(() => {
           // First, revert all changes to recover the old server version
           const revertedQueuedUnloggedChanges = undoAndRecord(
-            this._queuedUnloggedChanges
+            this._queuedUnloggedChanges,
           );
           const revertedChanges = arrayReversed(this._changeRecords).map(
-            undoAndRecord
+            undoAndRecord,
           );
           const previousProjectDeps = this.site.projectDependencies;
 
           updateSummaryFromDeletedInstances(
             this._serverUpdatesSummary,
-            withoutNils(
-              deletedIids.map((iid) =>
-                this.bundler().objByAddr({ uuid: projectId, iid })
-              )
-            )
+            deletedIids
+              .map((iid) => this.bundler().objByAddr({ uuid: projectId, iid }))
+              .filter(isNonNil),
           );
 
           // Then, apply new changes from the server
           const serverChanges = this.recorder.withRecording(() => {
             depPkgs.forEach((dep) =>
-              taggedUnbundle(this.bundler(), dep.model, dep.id)
+              taggedUnbundle(this.bundler(), dep.model, dep.id),
             );
             const partialBundle: UnsafeBundle = JSON.parse(data);
             this.bundler().unbundlePartial(partialBundle, projectId);
@@ -6983,7 +7014,7 @@ export class StudioCtx extends WithDbCtx {
               // For now, we just refresh the project whenever an imported project
               // is deleted.
               throw new UnsupportedServerUpdate(
-                "Don't support ProjectDependency deletion"
+                "Don't support ProjectDependency deletion",
               );
             }
 
@@ -6993,7 +7024,7 @@ export class StudioCtx extends WithDbCtx {
             });
 
             Object.keys(partialBundle.map).forEach((iid) =>
-              this._savedIids.add(iid)
+              this._savedIids.add(iid),
             );
             deletedIids.forEach((iid) => this._savedIids.delete(iid));
           });
@@ -7004,14 +7035,14 @@ export class StudioCtx extends WithDbCtx {
               this.site,
               this.recorder,
               this._serverUpdatesSummary,
-              changes.changes
-            )
+              changes.changes,
+            ),
           );
           this._queuedUnloggedChanges = undoChangesAndResolveConflicts(
             this.site,
             this.recorder,
             this._serverUpdatesSummary,
-            revertedQueuedUnloggedChanges.changes
+            revertedQueuedUnloggedChanges.changes,
           );
 
           // Maybe clear focus if the focused element no longer exists
@@ -7049,7 +7080,7 @@ export class StudioCtx extends WithDbCtx {
           const _allChanges = mergeRecordedChanges(
             serverChanges,
             ...this._changeRecords,
-            this._queuedUnloggedChanges
+            this._queuedUnloggedChanges,
           );
 
           // Pruning
@@ -7104,7 +7135,7 @@ export class StudioCtx extends WithDbCtx {
         this.bundler().fastBundle(
           this.site,
           projectId,
-          persistentChanges.map((change) => change.changeNode)
+          persistentChanges.map((change) => change.changeNode),
         );
 
         this.dbCtx().revisionNum = updatedModel.revision;
@@ -7116,7 +7147,7 @@ export class StudioCtx extends WithDbCtx {
         }
         console.log("Failed to sync. Downloading entire bundle...");
         if (hasUnsavedChanges) {
-          notification.warn({
+          notification.warning({
             message: "Failed to sync project",
             description: `Someone else has edited the project and it wasn't possible to sync with your latest changes. Refreshing the project...`,
             duration: 5,
@@ -7155,9 +7186,9 @@ export class StudioCtx extends WithDbCtx {
         // If there's a path from the root to the inst, it's no longer deleted
         removeWhere(
           deletedInsts,
-          (inst) => !!this.recorder.getPathToChild(inst)?.length
+          (inst) => !!this.recorder.getPathToChild(inst)?.length,
         );
-      }
+      },
     );
 
     return _styleChanges;
@@ -7266,7 +7297,7 @@ export class StudioCtx extends WithDbCtx {
   // is an async process, so we need to stash the intermediate state
   // somewhere
   private _saveAsPresetState = observable.box<SaveTplAsPresetState | undefined>(
-    undefined
+    undefined,
   );
   get saveAsPresetState() {
     return this._saveAsPresetState.get();
@@ -7285,7 +7316,7 @@ export class StudioCtx extends WithDbCtx {
         return false;
       }
     } else {
-      notification.warn({
+      notification.warning({
         message: "The screenshot of presets can be degraded. ",
         description:
           "For better screenshot quality, please install Plasmic screenshoter Chrome extension at https://chrome.google.com/webstore/detail/plasmic-screenshoter/ekdpninpaghonjjjikcmffpgbagdjjkh?hl=en&authuser=3",
@@ -7327,7 +7358,7 @@ export class StudioCtx extends WithDbCtx {
   }
 
   private _findReferencesComponent = observable.box<Component | undefined>(
-    undefined
+    undefined,
   );
   get findReferencesComponent() {
     return this._findReferencesComponent.get();
@@ -7339,7 +7370,7 @@ export class StudioCtx extends WithDbCtx {
     }
   }
   private _findReferencesStyleToken = observable.box<StyleToken | undefined>(
-    undefined
+    undefined,
   );
   get findReferencesStyleToken() {
     return this._findReferencesStyleToken.get();
@@ -7352,7 +7383,7 @@ export class StudioCtx extends WithDbCtx {
   }
 
   private _findReferencesDataToken = observable.box<DataToken | undefined>(
-    undefined
+    undefined,
   );
   get findReferencesDataToken() {
     return this._findReferencesDataToken.get();
@@ -7365,7 +7396,7 @@ export class StudioCtx extends WithDbCtx {
   }
 
   private _showPageSettings = observable.box<PageComponent | undefined>(
-    undefined
+    undefined,
   );
   get showPageSettings() {
     return this._showPageSettings.get();
@@ -7384,7 +7415,7 @@ export class StudioCtx extends WithDbCtx {
         this.site.components.filter((c) => !isBuiltinCodeComponent(c)),
         (c) => {
           return isNonNil(c.pageMeta);
-        }
+        },
       );
       return {
         components: comps.map((c) => ({ name: c.name })),
@@ -7394,26 +7425,22 @@ export class StudioCtx extends WithDbCtx {
         })),
       };
     },
-    { name: "getProjectData" }
+    { name: "getProjectData" },
   );
 
   private _copilotHistory = observable.map<CopilotType, CopilotInteraction[]>();
 
   addToCopilotHistory(
-    type: "ui",
-    copilotInteraction: CopilotInteraction<QueryCopilotUiResponse["data"]>
-  ): void;
-  addToCopilotHistory(
     type: "code" | "sql",
-    copilotInteraction: CopilotInteraction<string>
+    copilotInteraction: CopilotInteraction<string>,
   ): void;
   addToCopilotHistory(
     type: CopilotType,
-    copilotInteraction: CopilotInteraction<unknown>
+    copilotInteraction: CopilotInteraction<unknown>,
   ): void;
   addToCopilotHistory(
     type: CopilotType,
-    copilotInteraction: CopilotInteraction<unknown>
+    copilotInteraction: CopilotInteraction<unknown>,
   ): void {
     this._copilotHistory.set(type, [
       ...(this._copilotHistory.get(type) ?? []),
@@ -7421,9 +7448,6 @@ export class StudioCtx extends WithDbCtx {
     ]);
   }
 
-  getCopilotHistory(
-    type: "ui"
-  ): CopilotInteraction<QueryCopilotUiResponse["data"]>[];
   getCopilotHistory(type: "code" | "sql"): CopilotInteraction<string>[];
   getCopilotHistory(type: CopilotType): CopilotInteraction<unknown>[];
   getCopilotHistory(type: CopilotType): CopilotInteraction<unknown>[] {
@@ -7438,7 +7462,7 @@ export class StudioCtx extends WithDbCtx {
   async submitCopilotFeedback(
     id: CopilotInteractionId,
     feedback: boolean,
-    feedbackDescription: string | null
+    feedbackDescription: string | null,
   ) {
     await this.appCtx.api.sendCopilotFeedback({
       id,
@@ -7451,18 +7475,6 @@ export class StudioCtx extends WithDbCtx {
 
   getCopilotFeedback(copilotInteractionId: CopilotInteractionId) {
     return this._copilotFeedbackByInteractionId.get(copilotInteractionId);
-  }
-
-  async createCopilotPageWithPrompt(pageName: string, prompt: string) {
-    await this.change(() => {
-      this.addComponent(pageName, {
-        type: ComponentType.Page,
-      }) as PageComponent;
-
-      return ok();
-    });
-    this.openUiCopilotDialog(true);
-    this.copilotStarterPrompt = prompt;
   }
 
   /** Gets dedicated arena for component/page, while checking if user has edit access. */
@@ -7481,7 +7493,7 @@ export class StudioCtx extends WithDbCtx {
 
       if (isComponentArena(this.currentArena)) {
         getArenaFrames(this.currentArena).forEach(
-          (_frame) => (_frame.viewMode = ensure(mode, "mode should exist"))
+          (_frame) => (_frame.viewMode = ensure(mode, "mode should exist")),
         );
       } else {
         frame.viewMode = ensure(mode, "mode should exist");
@@ -7491,7 +7503,7 @@ export class StudioCtx extends WithDbCtx {
         const exp = viewCtx
           ?.variantTplMgr()
           .targetRshForNode(
-            ensure(component.tplTree as TplNode, "tplTree should exist")
+            ensure(component.tplTree as TplNode, "tplTree should exist"),
           );
         exp?.set("width", "stretch");
 
@@ -7517,7 +7529,7 @@ export class StudioCtx extends WithDbCtx {
       replace?: boolean;
       stopWatching?: boolean;
       threadId?: string;
-    }
+    },
   ) {
     const component = switchType(target)
       .when(undefined, () => undefined)
@@ -7576,7 +7588,7 @@ export class StudioCtx extends WithDbCtx {
         const nextRequest =
           this.canvasLoadRequests.find((r) => r.arena === this.currentArena) ??
           this.canvasLoadRequests.find(
-            (r) => this.getArenaStatus(r.arena) === "background"
+            (r) => this.getArenaStatus(r.arena) === "background",
           );
         if (!nextRequest) {
           return;
@@ -7598,7 +7610,7 @@ export class StudioCtx extends WithDbCtx {
           (async () => {
             // eslint-disable-next-line no-constant-condition
             while (true) {
-              await asyncTimeout(100);
+              await delay(100);
               if (done) {
                 // Great!
                 return "done";
@@ -7609,7 +7621,7 @@ export class StudioCtx extends WithDbCtx {
                 // no longer visible.  Resolve this promise, so that we don't
                 // wait for it forever.
                 console.log(
-                  `StudioCtx: Bailing out of loading ${nextRequest.name}; different arena now`
+                  `StudioCtx: Bailing out of loading ${nextRequest.name}; different arena now`,
                 );
                 return "timeout";
               }
@@ -7618,7 +7630,7 @@ export class StudioCtx extends WithDbCtx {
         ]);
       });
     }),
-    1
+    1,
   );
   queueCanvasFrame(request: CanvasLoadRequest) {
     this.canvasLoadRequests.push(request);
@@ -7627,7 +7639,7 @@ export class StudioCtx extends WithDbCtx {
   }
   drainCanvasFrameForArena(arena: AnyArena) {
     const canvasRequests = this.canvasLoadRequests.filter(
-      (r) => r.arena === arena
+      (r) => r.arena === arena,
     );
     if (canvasRequests.length > 0) {
       defer(() => {
@@ -7637,11 +7649,11 @@ export class StudioCtx extends WithDbCtx {
   }
 
   private debouncedWarn = debounce(
-    (args: ArgsProps) => notification.warn(args),
+    (args: ArgsProps) => notification.warning(args),
     60000,
     {
       leading: true,
-    }
+    },
   );
 
   // Execution cache for in-flight/resolved data op/query Promises keyed by
@@ -7692,7 +7704,7 @@ export class StudioCtx extends WithDbCtx {
                   email: appUserCtx.appUser.email,
                   externalId: appUserCtx.appUser.externalId,
                 },
-              }
+              },
             );
 
           if (op.invalidatedKeys?.some((k) => k === ALL_QUERIES.value)) {
@@ -7735,7 +7747,7 @@ export class StudioCtx extends WithDbCtx {
       const resultPromise = execute();
       this.dataOpCache.set(cacheKey, resultPromise);
       return resultPromise;
-    }
+    },
   );
 
   executeServerQuery = asyncMaxAtATime(
@@ -7753,7 +7765,7 @@ export class StudioCtx extends WithDbCtx {
       const resultPromise = fn(...args);
       this.dataOpCache.set(cacheKey, resultPromise);
       return resultPromise;
-    }
+    },
   );
 
   // Deletes entries in our studio dataOp cache.
@@ -7791,7 +7803,7 @@ export class StudioCtx extends WithDbCtx {
     },
     {
       name: "StudioCtx._currentAppUserCtx",
-    }
+    },
   );
 
   get currentAppUserCtx() {
@@ -7815,13 +7827,13 @@ export class StudioCtx extends WithDbCtx {
         storageViewAsKey(this.siteInfo.id),
         JSON.stringify({
           studioAppUser: appUser,
-        })
+        }),
       );
     } else {
       // Save null for logout
       await this.appCtx.api.addStorageItem(
         storageViewAsKey(this.siteInfo.id),
-        "null"
+        "null",
       );
     }
 
@@ -7849,7 +7861,7 @@ export class StudioCtx extends WithDbCtx {
         {
           email: this.currentAppUser.email,
           externalId: this.currentAppUser.externalId,
-        }
+        },
       );
 
       const newAppUser = {
@@ -7902,7 +7914,7 @@ export class StudioCtx extends WithDbCtx {
   };
 }
 
-export type CopilotType = "ui" | "code" | "sql";
+export type CopilotType = "code" | "sql";
 
 export type CopilotPrompt = {
   prompt: string;
@@ -7935,14 +7947,15 @@ interface CanvasLoadRequest {
 
 export const StudioCtxContext = React.createContext<StudioCtx | undefined>(
   // To recover studioCtx after hot reloading
-  (window as any).dbg?.studioCtx
+  (window as any).dbg?.studioCtx,
 );
 export const withStudioCtx = withConsumer(
   StudioCtxContext.Consumer,
-  "studioCtx"
+  "studioCtx",
 );
 export const providesStudioCtx = withProvider(StudioCtxContext.Provider);
 export const useStudioCtx = () => ensure(useContext(StudioCtxContext), "");
+export const useStudioCtxMaybe = () => useContext(StudioCtxContext);
 export const usePlasmicCtx = () => {
   const studioCtx = useStudioCtx();
   const viewCtx = studioCtx.focusedViewCtx();
@@ -7968,7 +7981,7 @@ function canUserEditProject(user: ApiUser | null, project: SiteInfo) {
   const accessLevel = getAccessLevelToResource(
     { type: "project", resource: project },
     user,
-    project.perms
+    project.perms,
   );
   return accessLevelRank(accessLevel) >= accessLevelRank("content");
 }
@@ -7980,7 +7993,7 @@ function isContentEditor(user: ApiUser | null, project: SiteInfo) {
   const userAccessLevel = getAccessLevelToResource(
     { type: "project", resource: project },
     user,
-    project.perms
+    project.perms,
   );
   const accessLevel =
     accessLevelRank(project.defaultAccessLevel) >=
@@ -7990,75 +8003,31 @@ function isContentEditor(user: ApiUser | null, project: SiteInfo) {
   return accessLevel === "content";
 }
 
-export function checkAccessLevelRank(
-  user: ApiUser | null,
-  project: ApiProject,
-  perms: ApiPermission[],
-  rank: AccessLevel
-) {
-  if (!user) {
-    return false;
-  }
-  return (
-    accessLevelRank(
-      getAccessLevelToResource(
-        {
-          type: "project",
-          resource: project,
-        },
-        user,
-        perms
-      )
-    ) >= accessLevelRank(rank)
-  );
-}
-
 export function isUserProjectContentEditor(
   user: ApiUser | null,
   project: ApiProject,
-  perms: ApiPermission[]
+  perms: ApiPermission[],
 ) {
   return checkAccessLevelRank(user, project, perms, "content");
 }
 
 export function canUpdateHistory(
   studioCtx: StudioCtx,
-  thread: TplCommentThread
+  thread: TplCommentThread,
 ): boolean {
   const appCtx = studioCtx.appCtx;
   const isProjectContentEditor = isUserProjectContentEditor(
     appCtx.selfInfo,
     studioCtx.siteInfo,
-    studioCtx.siteInfo.perms
+    studioCtx.siteInfo.perms,
   );
   return isProjectContentEditor || appCtx.selfInfo?.id === thread.createdById;
-}
-
-export function isUserProjectEditor(
-  user: ApiUser | null,
-  project: ApiProject,
-  perms: ApiPermission[]
-) {
-  return checkAccessLevelRank(user, project, perms, "editor");
-}
-
-export function checkIsOrgOnFreeTierOrTrial(team?: ApiTeam) {
-  return (
-    !team ||
-    !team.featureTierId ||
-    team.featureTierId === DEVFLAGS.freeTier.id ||
-    team.onTrial
-  );
-}
-
-export function checkIsOrgOnPaidTierOrTrial(team: ApiTeam): boolean {
-  return !!(team.featureTierId && team.stripeCustomerId) || team.onTrial;
 }
 
 export function cssPropsForInvertTransform(
   curZoom: number,
   orgSize?: { width?: number; height?: number },
-  orgTransform?: string
+  orgTransform?: string,
 ) {
   return {
     transform: orgTransform
@@ -8097,7 +8066,7 @@ function invertTransform($e: JQuery, curZoom: number) {
       width: maybe(originalWidth, (x) => +x),
       height: maybe(originalHeight, (x) => +x),
     },
-    transform
+    transform,
   );
   const elt = $e[0];
   setElementStyles(elt, styles);
@@ -8110,7 +8079,7 @@ function invertTransform($e: JQuery, curZoom: number) {
  */
 function viewCtxInfoChanged(
   vcInfo: SpotlightAndVariantsInfo,
-  vcPreviousInfo: SpotlightAndVariantsInfo
+  vcPreviousInfo: SpotlightAndVariantsInfo,
 ) {
   return (
     vcInfo.componentStackFrameLength !==
@@ -8129,7 +8098,7 @@ function viewCtxInfoChanged(
 export function logChangedNodes(
   logMessage: string,
   changes: ModelChange[],
-  includeUids?: boolean
+  includeUids?: boolean,
 ) {
   console.log(
     logMessage,
@@ -8138,9 +8107,9 @@ export function logChangedNodes(
         (change) =>
           `${instUtil.getInstClassName(change.changeNode.inst)}${
             includeUids ? `[${change.changeNode.inst.uid}]` : ""
-          }.${change.changeNode.field}`
-      )
-    ).join(", ")
+          }.${change.changeNode.field}`,
+      ),
+    ).join(", "),
   );
 }
 
@@ -8158,7 +8127,7 @@ function emptyChanges(recordedChanges: RecordedChanges) {
     changes[0].type === "array-splice" &&
     changes[0].removed.length === 0 &&
     changes[0].added.every(
-      (val) => isKnownVariantSetting(val) && isVariantSettingEmpty(val)
+      (val) => isKnownVariantSetting(val) && isVariantSettingEmpty(val),
     )
   ) {
     return true;
@@ -8167,18 +8136,9 @@ function emptyChanges(recordedChanges: RecordedChanges) {
   return false;
 }
 
-export function studioCtxKey<
-  Method extends keyof StudioCtx,
-  Args extends StudioCtx[Method] extends (..._args: any[]) => any
-    ? Parameters<StudioCtx[Method]>
-    : never
->(method: Method, ...args: Args) {
-  return invalidationKey(method, ...args);
-}
-
 export function normalizeTemplateSpec(
   templateSpec: TemplateSpec[],
-  isPageTemplatesGroup: boolean
+  isPageTemplatesGroup: boolean,
 ): InsertableTemplatesGroup {
   return {
     type: "insertable-templates-group",
@@ -8197,64 +8157,26 @@ export function normalizeTemplateSpec(
             displayName: spec.displayName,
             tokenResolution: spec.tokenResolution,
             componentResolution: spec.componentResolution,
-          })
+          }),
         ),
-      })
+      }),
     ),
   };
 }
 
-export async function addGetManyQuery({
-  component,
-  dataSourceId,
-  table,
-  templates,
-  studioCtx,
-  queryName,
-}: {
-  component: Component;
-  dataSourceId: string;
-  table: string;
-  templates?: { [p: string]: DataSourceTemplate };
-  studioCtx: StudioCtx;
-  queryName?: string;
-}) {
-  const getMany = mkDataSourceOpExpr({
-    sourceId: dataSourceId,
-    opId: "temporary-id",
-    opName: "getMany",
-    templates: {
-      resource: mkDataSourceTemplate({
-        fieldType: "table",
-        value: new TemplatedString({
-          text: [JSON.stringify(table)],
-        }),
-        bindings: null,
-      }),
-      ...templates,
-    },
+/**
+ * Returns a StudioCtx for one AI tool call. Every change started through it
+ * gets the AI's identity and the description.
+ */
+export function aiStudioCtx(
+  studioCtx: StudioCtx,
+  identity: AiIdentity,
+  description: string,
+): StudioCtx {
+  const change: StudioCtx["_change"] = (f, opts) =>
+    studioCtx._change(f, { ...opts, identity, description });
+  return new Proxy(studioCtx, {
+    get: (target, prop, receiver) =>
+      prop === "_change" ? change : Reflect.get(target, prop, receiver),
   });
-
-  const { opId } = await studioCtx.appCtx.app.withSpinner(
-    studioCtx.appCtx.api.getDataSourceOpId(
-      studioCtx.siteInfo.id,
-      dataSourceId,
-      {
-        name: "getMany",
-        templates: mapValues(getMany.templates, dataSourceTemplateToString),
-        roleId: undefined,
-      }
-    )
-  );
-
-  const query = await studioCtx.changeUnsafe(() => {
-    const query_ = addEmptyQuery(component, queryName);
-
-    getMany.opId = opId;
-
-    query_.op = getMany;
-
-    return query_;
-  });
-  return query;
 }

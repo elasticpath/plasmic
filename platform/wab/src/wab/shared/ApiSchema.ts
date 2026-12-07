@@ -7,10 +7,7 @@ import { Bundle } from "@/wab/shared/bundles";
 import { Dict } from "@/wab/shared/collections";
 import {
   CopilotChat,
-  CopilotUiActions,
-  CopilotUiProps,
-  CopilotUiResponse,
-  WholeChatCompletionResponse,
+  CopilotChatQuota,
 } from "@/wab/shared/copilot/prompt-utils";
 import { ModelProviderOpts } from "@/wab/shared/copilot/provider";
 import { DataSourceType } from "@/wab/shared/data-sources-meta/data-source-registry";
@@ -41,32 +38,32 @@ import type { DataSourceSchema } from "@plasmicapp/data-sources";
 import { PlasmicElement } from "@plasmicapp/host/dist/element-types";
 import Stripe from "stripe";
 import { MakeADT } from "ts-adt/MakeADT";
-import type { JsonValue, Opaque } from "type-fest";
+import type { JsonValue, Tagged } from "type-fest";
 
-export type UserId = Opaque<string, "UserId">;
-export type ProjectId = Opaque<string, "ProjectId">;
-export type PkgVersionId = Opaque<string, "PkgVersionId">;
-export type BranchId = Opaque<string, "BranchId">;
-export type WorkspaceId = Opaque<string, "WorkspaceId">;
-export type TeamId = Opaque<string, "TeamId">;
-export type FeatureTierId = Opaque<string, "FeatureTierId">;
-export type StripeCustomerId = Opaque<string, "StripeCustomerId">;
-export type StripePriceId = Opaque<string, "StripePriceId">;
-export type StripeSubscriptionId = Opaque<string, "StripeSubscriptionId">;
-export type CmsDatabaseId = Opaque<string, "CmsDatabaseId">;
-export type CmsTableId = Opaque<string, "CmsTableId">;
-export type CmsRowId = Opaque<string, "CmsRowId">;
-export type CmsRowRevisionId = Opaque<string, "CmsRowRevisionId">;
-export type CommentId = Opaque<string, "CommentId">;
-export type CommentReactionId = Opaque<string, "CommentReactionId">;
-export type ThreadHistoryId = Opaque<string, "ThreadHistoryId">;
-export type SsoConfigId = Opaque<string, "SsoConfigId">;
-export type TutorialDbId = Opaque<string, "TutorialDbId">;
-export type DataSourceId = Opaque<string, "DataSourceId">;
-export type CopilotInteractionId = Opaque<string, "CopilotInteractionId">;
-export type CommentThreadId = Opaque<string, "CommentThreadId">;
+export type UserId = Tagged<string, "UserId">;
+export type ProjectId = Tagged<string, "ProjectId">;
+export type PkgVersionId = Tagged<string, "PkgVersionId">;
+export type BranchId = Tagged<string, "BranchId">;
+export type WorkspaceId = Tagged<string, "WorkspaceId">;
+export type TeamId = Tagged<string, "TeamId">;
+export type CreditBalanceId = Tagged<string, "CreditBalanceId">;
+export type FeatureTierId = Tagged<string, "FeatureTierId">;
+export type StripeCustomerId = Tagged<string, "StripeCustomerId">;
+export type StripePriceId = Tagged<string, "StripePriceId">;
+export type StripeSubscriptionId = Tagged<string, "StripeSubscriptionId">;
+export type CmsDatabaseId = Tagged<string, "CmsDatabaseId">;
+export type CmsTableId = Tagged<string, "CmsTableId">;
+export type CmsRowId = Tagged<string, "CmsRowId">;
+export type CmsRowRevisionId = Tagged<string, "CmsRowRevisionId">;
+export type CommentId = Tagged<string, "CommentId">;
+export type CommentReactionId = Tagged<string, "CommentReactionId">;
+export type ThreadHistoryId = Tagged<string, "ThreadHistoryId">;
+export type SsoConfigId = Tagged<string, "SsoConfigId">;
+export type DataSourceId = Tagged<string, "DataSourceId">;
+export type CopilotInteractionId = Tagged<string, "CopilotInteractionId">;
+export type CommentThreadId = Tagged<string, "CommentThreadId">;
 
-export type MainBranchId = Opaque<string, "MainBranchId">;
+export type MainBranchId = Tagged<string, "MainBranchId">;
 export const MainBranchId = "main" as MainBranchId;
 
 export interface CommitParentGraph {
@@ -152,6 +149,7 @@ export interface ApiTeamMeta {
   projectCount: number;
   workspaceCount: number;
   memberCount: number;
+  canStartFreeTrial: boolean;
 }
 
 export interface ApiTeamDiscourseInfo {
@@ -163,12 +161,25 @@ export interface ApiTeamDiscourseInfo {
 
 export type BillingFrequency = "month" | "year";
 
+export type TeamSubscriptionStatus =
+  "paid" | "past_due" | "trial" | "manual" | "free";
+
+export interface ApiTeamSubscription {
+  subscriptionStatus: TeamSubscriptionStatus;
+  /** Inclusive last day of editing, serialized as YYYY-MM-DD. */
+  pastDueLastDay: string | null;
+  pastDuePhaseOverride?: "grace" | "blocked" | null;
+  billingTeamId: TeamId;
+}
+
 export interface ApiTeam extends ApiEntityBase {
   id: TeamId;
   parentTeamId: TeamId | null;
   name: string;
   billingEmail: string;
   seats: number | null;
+  monthlyAiCredits: number | null;
+  monthlyCdnGb: number | null;
   featureTier: ApiFeatureTier | null;
   featureTierId: FeatureTierId | null;
   stripeCustomerId: StripeCustomerId | null;
@@ -195,14 +206,6 @@ export interface TeamWhiteLabelInfo {
     scheme: "jwt";
     algo: "RS256";
     publicKey: string;
-  };
-  /**
-   * Info for verifying API calls via client credentials
-   */
-  apiClientCredentials?: {
-    clientId: string;
-    issuer: string;
-    aud: string;
   };
 }
 
@@ -239,6 +242,8 @@ export interface ApiFeatureTier extends ApiEntityBase {
   maxWorkspaces: number | null;
   analytics: boolean;
   monthlyViews: number;
+  monthlyAiCreditsPerSeat: number | null;
+  monthlyCdnGb: number | null;
 }
 
 export type MayTriggerPaywall<T> = MakeADT<
@@ -250,8 +255,9 @@ export type MayTriggerPaywall<T> = MakeADT<
     requireTeam: {
       description?: PaywallDescription;
     };
+    requireRole: {};
     upsell: {
-      team?: ApiTeam;
+      team: ApiTeam;
       minSeats?: number;
       features: ApiFeatureTier[];
       description: PaywallDescription;
@@ -260,10 +266,7 @@ export type MayTriggerPaywall<T> = MakeADT<
 >;
 
 export type PaywallDescription =
-  | "moreSeats"
-  | "moreWorkspaces"
-  | "splitContentAccess"
-  | "monthlyViewLimit";
+  "moreSeats" | "moreWorkspaces" | "splitContentAccess" | "monthlyViewLimit";
 
 /**
  * This is a superset of sections exposed in registerComponent(), as it also supports
@@ -324,6 +327,9 @@ export interface ApiWorkspace extends ApiEntityBase {
   contentCreatorConfig: UiConfig | null;
 }
 
+/** Header used to send the captcha token on captcha-protected routes. */
+export const CAPTCHA_TOKEN_HEADER = "x-plasmic-captcha-token";
+
 export interface SignUpRequest {
   email: string;
   password: string;
@@ -361,8 +367,7 @@ export interface JoinTeamRequest {
 }
 
 export type JoinTeamResponse =
-  | { status: true }
-  | { status: false; reason: string };
+  { status: true } | { status: false; reason: string };
 
 export interface LoginRequest {
   email: string;
@@ -410,8 +415,7 @@ export interface ConfirmEmailRequest {
 }
 
 export type ConfirmEmailResponse =
-  | { status: true }
-  | { status: false; reason: string };
+  { status: true } | { status: false; reason: string };
 
 export interface ResetPasswordRequest {
   email: string;
@@ -420,8 +424,7 @@ export interface ResetPasswordRequest {
 }
 
 export type ResetPasswordResponse =
-  | { status: true }
-  | { status: false; reason: string };
+  { status: true } | { status: false; reason: string };
 
 export interface SelfResponse {
   user: ApiUser;
@@ -509,14 +512,21 @@ export interface ApiProject extends ApiEntityBase {
   extraData: ProjectExtraData | null;
   readableByPublic: boolean;
   isUserStarter?: boolean;
+<<<<<<< HEAD
   isOrgStarter?: boolean;
+=======
+  /**
+   * Declared as `never` so that any attempt to build `ApiProject` by spreading
+   * `Project` fails to compile.
+   */
+  secretApiToken?: never;
+>>>>>>> upstream/master
 }
 
-export interface ApiProjectMeta
-  extends Pick<
-    ApiProject,
-    "id" | "name" | "workspaceId" | "hostUrl" | "uiConfig"
-  > {
+export interface ApiProjectMeta extends Pick<
+  ApiProject,
+  "id" | "name" | "workspaceId" | "hostUrl" | "uiConfig"
+> {
   lastPublishedVersion?: string;
   publishedVersions: (Pick<
     PkgVersionInfo,
@@ -548,7 +558,7 @@ export interface CloneProjectRequest {
 }
 
 export interface CloneProjectResponse {
-  projectId: string;
+  projectId: ProjectId;
 }
 
 export interface CreateProjectResponse {
@@ -710,6 +720,12 @@ export interface ArenaInfo {
   focused: boolean;
 }
 
+export interface ArenaRef {
+  type: ArenaType;
+  name: string;
+  componentUuids: string[];
+}
+
 export interface PlayerSelectionInfo {
   selectableFrameUuid: string;
   selectableKey?: string;
@@ -782,8 +798,18 @@ export interface ListFeatureTiersResponse {
   tiers: ApiFeatureTier[];
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface AddFeatureTierResponse {}
+
+export type SetupIntent = {
+  clientSecret: string | null;
+};
+
+export interface Subscription {
+  id: string;
+  status: Stripe.Subscription.Status;
+  defaultPaymentMethodId: string | null;
+}
 
 export interface SubscriptionIntentRequest {
   // Which team is signing up?
@@ -801,17 +827,17 @@ export type SubscriptionIntentResponse = MakeADT<
   {
     // See https://stripe.com/docs/billing/subscriptions/elements
     success: {
-      subscription: Stripe.Subscription;
+      subscription: Subscription;
       featureTier: ApiFeatureTier;
       clientSecret: string;
     };
     needPayment: {
-      subscription: Stripe.Subscription;
+      subscription: Subscription;
       featureTier: ApiFeatureTier;
       clientSecret: string;
     };
     alreadyExists: {
-      subscription: Stripe.Subscription;
+      subscription: Subscription;
       featureTier: ApiFeatureTier;
     };
   }
@@ -822,7 +848,7 @@ export type StartFreeTrialResponse = MakeADT<
   {
     success: object;
     alreadyExists: {
-      subscription: Stripe.Subscription;
+      subscription: Subscription;
       featureTier: ApiFeatureTier;
     };
   }
@@ -831,7 +857,7 @@ export type StartFreeTrialResponse = MakeADT<
 export type GetSubscriptionResponse = MakeADT<
   "type",
   {
-    success: { subscription: Stripe.Subscription };
+    success: { subscription: Subscription };
     notFound: object;
   }
 >;
@@ -857,11 +883,6 @@ export interface ListTeamWorkspacesResponse {
 }
 
 export interface GetModelsResponse {
-  models: string;
-  modelData: string;
-}
-
-export interface UpdateModelsRequest {
   models: string;
   modelData: string;
 }
@@ -938,7 +959,7 @@ export interface GetDevFlagOverridesVersionsResponse {
   }>;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface SetDevFlagOverridesResponse {}
 
 export interface AppConfigResponse {
@@ -986,6 +1007,7 @@ export interface UpdateProjectReq {
   branchId?: string;
 }
 
+<<<<<<< HEAD
 export interface SetSiteInfoReq
   extends Partial<
     Pick<
@@ -999,6 +1021,19 @@ export interface SetSiteInfoReq
       | "isOrgStarter"
     >
   > {
+=======
+export interface SetSiteInfoReq extends Partial<
+  Pick<
+    ApiProject,
+    | "name"
+    | "workspaceId"
+    | "inviteOnly"
+    | "defaultAccessLevel"
+    | "readableByPublic"
+    | "isUserStarter"
+  >
+> {
+>>>>>>> upstream/master
   regenerateSecretApiToken?: boolean;
 }
 
@@ -1132,9 +1167,6 @@ export interface SurveyRequest {
   projectOption: string;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-export interface SurveyResponse {}
-
 export interface ResolveSyncRequest {
   projects: {
     projectId: string;
@@ -1154,10 +1186,6 @@ export interface ProjectIdAndToken {
 export interface CmsIdAndToken {
   databaseId: string;
   token: string;
-}
-
-export interface SetupGithubPagesRequest {
-  domain: string;
 }
 
 export interface NewGithubRepoRequest {
@@ -1195,6 +1223,8 @@ export interface ApiDataSource {
   source: DataSourceType;
   settings: Record<string, any>;
   ownerId?: string;
+  /** Whether the integration has server-side auth data that only the proxy applies. */
+  hasPrivateConfig: boolean;
 }
 
 export interface ApiDataSourceTest {
@@ -1242,6 +1272,23 @@ export type ImageUploadResponse = {
   aspectRatio?: number;
   warning?: string;
   mimeType?: string;
+};
+
+/** Image formats the describe endpoint accepts. */
+export const DESCRIBABLE_IMAGE_TYPES: readonly string[] = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+];
+
+export const DESCRIBE_IMAGE_MAX_DIM = 512;
+
+/** Either the image itself, or the URL of an image in site assets. */
+export type DescribeImageRequest = { imageFile: Blob } | { imageUrl: string };
+
+export type DescribeImageResponse = {
+  description: string;
 };
 //
 // CMS
@@ -1303,7 +1350,7 @@ export interface CmsTextLike {
 
 export interface CmsTypeRef {
   type: CmsMetaType.REF;
-  tableId: CmsTableId;
+  tableId?: CmsTableId;
 }
 
 export interface CmsTypeList {
@@ -1355,7 +1402,7 @@ export interface CmsTypeRichtext {
 
 export interface CmsTypeEnum {
   type: CmsMetaType.ENUM;
-  options: string[];
+  options?: string[];
 }
 
 ////
@@ -1367,14 +1414,10 @@ export interface CmsList extends CmsBaseType<any[]>, CmsTypeList {}
 export interface CmsObject extends CmsBaseType<object>, CmsTypeObject {}
 
 export interface CmsText
-  extends CmsBaseType<string>,
-    CmsTextLike,
-    CmsTypeText {}
+  extends CmsBaseType<string>, CmsTextLike, CmsTypeText {}
 
 export interface CmsLongText
-  extends CmsBaseType<string>,
-    CmsTextLike,
-    CmsTypeLongText {}
+  extends CmsBaseType<string>, CmsTextLike, CmsTypeLongText {}
 
 export interface CmsNumber extends CmsBaseType<number>, CmsTypeNumber {}
 
@@ -1491,19 +1534,6 @@ export interface ApiCmsTable extends ApiEntityBase<CmsTableId> {
   isArchived: boolean | null;
 }
 
-export interface ApiCmsRow extends ApiEntityBase<CmsRowId> {
-  tableId: string;
-  identifier: string | null;
-  data: Record<string, any>;
-}
-
-export interface ApiCmsWriteRow extends ApiEntityBase<CmsRowId> {
-  tableId: string;
-  identifier: string | null;
-  data: Record<string, any>;
-  draftData: Record<string, any>;
-}
-
 export interface ApiCmseRow extends ApiEntityBase<CmsRowId> {
   tableId: string;
   identifier: string | null;
@@ -1512,8 +1542,7 @@ export interface ApiCmseRow extends ApiEntityBase<CmsRowId> {
   revision: number | null;
 }
 
-export interface ApiCmseRowRevisionMeta
-  extends ApiEntityBase<CmsRowRevisionId> {
+export interface ApiCmseRowRevisionMeta extends ApiEntityBase<CmsRowRevisionId> {
   rowId: string;
   isPublished: boolean;
 }
@@ -1550,6 +1579,7 @@ export type CheckDomainStatus =
       isAnyPlasmicDomain: boolean;
       isCorrectlyConfigured?: boolean;
       configuredBy?: string;
+      configCheckFailed?: boolean;
     };
 
 export interface CheckDomainRequest {
@@ -1559,16 +1589,6 @@ export interface CheckDomainRequest {
 export interface CheckDomainResponse {
   status: CheckDomainStatus;
 }
-
-export interface PlasmicHostingSettings {
-  favicon?: {
-    url: string;
-    mimeType?: string;
-  };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-export interface GetCommentsRequest {}
 
 interface ModelAddr {
   uuid: string;
@@ -1604,8 +1624,7 @@ export interface ApiCommentThread extends ApiEntityBase<CommentThreadId> {
   commentThreadHistories: ApiCommentThreadHistory[];
 }
 
-export interface ApiCommentThreadHistory
-  extends ApiEntityBase<ThreadHistoryId> {
+export interface ApiCommentThreadHistory extends ApiEntityBase<ThreadHistoryId> {
   resolved: boolean;
   commentThreadId: CommentThreadId;
 }
@@ -1641,18 +1660,17 @@ export interface ResolveThreadRequest {
   resolved: boolean;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface PostCommentResponse {}
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface DeleteCommentResponse {}
-
-export interface DomainsForProjectRequest {
-  projectId: string;
-}
 
 export interface DomainsForProjectResponse {
   domains: string[];
+  /** Server-issued subdomain, which any plan can assign to the project. */
+  freeSubdomain: string;
+  canChooseSubdomain: boolean;
 }
 
 export interface AddCommentReactionRequest {
@@ -1660,15 +1678,20 @@ export interface AddCommentReactionRequest {
   data: CommentReactionData;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface AddCommentReactionResponse {}
 
 export type SetDomainStatus =
   | "DomainInvalid"
   | "DomainUsedElsewhereInPlasmic"
   | "DomainUsedElsewhereInVercel"
+  | "VercelAuthError"
   | "OtherDomainError"
+  | "UpgradeRequired"
   | "DomainUpdated";
+
+/** What was being done to a domain when it failed. */
+export type SetDomainOperation = "register" | "remove";
 
 export interface SetSubdomainForProjectRequest {
   subdomain?: string;
@@ -1684,8 +1707,16 @@ export interface SetCustomDomainForProjectRequest {
   projectId: ProjectId;
 }
 
+/** What happened to one domain. */
+export interface SetDomainOutcome {
+  status: SetDomainStatus;
+  vercelErrorCode?: string;
+  operation?: SetDomainOperation;
+}
+
 export interface SetCustomDomainForProjectResponse {
-  status: { [domain: string]: SetDomainStatus };
+  /** Keyed by domain, or by "" when the outcome isn't about a specific domain. */
+  domains: { [domain: string]: SetDomainOutcome };
 }
 export type ApiAnalyticsProjectMeta = {
   pages: Array<{
@@ -1723,9 +1754,7 @@ export type ApiAnalyticsConversionRateResult = {
 };
 
 export type ApiAnalyticsQueryType =
-  | "impressions"
-  | "conversions"
-  | "conversion_rate";
+  "impressions" | "conversions" | "conversion_rate";
 
 export type ApiAnalyticsImpressionResponse = {
   type: "impressions";
@@ -1766,6 +1795,10 @@ export interface RevalidatePlasmicHostingRequest {
 export type RevalidateError =
   | {
       type: "Invalid JSON response";
+    }
+  | {
+      type: "HTTP error";
+      status: number;
     }
   | {
       type: "Cloudflare challenge";
@@ -2001,19 +2034,9 @@ export interface ListAuthIntegrationsResponse {
   }[];
 }
 
-export type Role = "agent" | "user";
-
-export interface CopilotChatEntry {
-  role: Role;
-  msg: string;
-  currentComponent: string | undefined;
-  commandData?: any;
-}
-
 interface QueryCopilotResquestBase {
   type: string;
   projectId: ProjectId;
-  useClaude?: boolean;
 }
 
 export interface QueryCopilotCodeRequest extends QueryCopilotResquestBase {
@@ -2032,13 +2055,6 @@ export interface QueryCopilotSqlCodeRequest extends QueryCopilotResquestBase {
   goal: string;
 }
 
-export interface QueryCopilotDebugRequest extends QueryCopilotResquestBase {
-  type: "debug";
-  rawDebug?: string;
-  typeDebug?: string;
-  dataSourcesDebug?: true;
-}
-
 export const copilotImageTypes = ["png", "jpeg", "jpg", "gif", "webp"] as const;
 export type CopilotImageType = (typeof copilotImageTypes)[number];
 
@@ -2047,49 +2063,50 @@ export type CopilotImage = {
   base64: string;
 };
 
-export type CopilotToken = {
-  name: string;
-  type: StyleTokenType;
-  uuid: string;
-  value: string;
-};
+export const copilotChatModes = ["query-migration", "starter"] as const;
 
-export type QueryCopilotUiRequest = {
-  type: "ui";
-  projectId: ProjectId;
-  modelProviderOverride?: ModelProviderOpts;
-  copilotSystemPromptOverride?: string;
-} & CopilotUiProps;
+/** Special chat modes. `undefined` is general chat. */
+export type CopilotChatMode = (typeof copilotChatModes)[number] | undefined;
+
+export interface CopilotChatOpenOpts {
+  prompt: string;
+  mode: CopilotChatMode;
+}
 
 export type QueryCopilotChatUiStreamRequest = {
   type: "chat-ui";
   projectId: ProjectId;
+  mode?: CopilotChatMode;
   modelProviderOverride?: ModelProviderOpts;
   copilotSystemPromptOverride?: string;
 } & CopilotChat;
 
-export type QueryCopilotRequest =
-  | QueryCopilotCodeRequest
-  | QueryCopilotSqlCodeRequest
-  | QueryCopilotDebugRequest;
-
-export interface QueryCopilotResponse {
-  dataSourcesDebug?: string;
-  rawDebug?: string;
-  response: string;
-  typeDebug?: string;
+export interface ApiCopilotCreditTransaction {
+  id: string;
+  createdAt: string;
+  createdByEmail: string | null;
+  type: "system" | "chat";
+  credits: number;
+  reason: string | null;
 }
 
-export type QueryCopilotUiResponse = {
-  data: CopilotUiActions;
-  response: CopilotUiResponse;
-  copilotInteractionId: CopilotInteractionId;
-};
+export interface ApiTeamCopilotCredits {
+  remaining: number;
+  transactions: ApiCopilotCreditTransaction[];
+}
 
-export type CopilotResponseData = {
-  data: WholeChatCompletionResponse;
+export interface CopilotChatQuotaResponse {
+  /** Null without a limit, like on paid plans. */
+  quota: CopilotChatQuota | null;
+}
+
+export type QueryCopilotRequest =
+  QueryCopilotCodeRequest | QueryCopilotSqlCodeRequest;
+
+export interface QueryCopilotResponse {
+  response: string;
   copilotInteractionId: CopilotInteractionId;
-};
+}
 
 export interface SendCopilotFeedbackRequest {
   id: CopilotInteractionId;
@@ -2136,25 +2153,6 @@ export interface UpdateHostUrlRequest {
 export interface UpdateHostUrlResponse extends UpdateHostUrlRequest {
   updatedAt: Date | string;
 }
-
-export interface ProcessSvgRequest {
-  svgXml: string;
-}
-
-export type ProcessSvgResponse =
-  | {
-      status: "success";
-      result: {
-        xml: string;
-        width: number;
-        height: number;
-        aspectRatio: number | undefined;
-      };
-    }
-  | {
-      status: "failure";
-      error: Error;
-    };
 
 export interface ApiTeamSupportUrls {
   publicSupportUrl: string;

@@ -1,9 +1,8 @@
 import { addOrUpsertTokens } from "@/wab/commons/StyleToken";
 import * as semver from "@/wab/commons/semver";
-import { toOpaque } from "@/wab/commons/types";
+import { toTagged } from "@/wab/commons/types";
 import { ProjectVersionMeta, VersionResolution } from "@/wab/commons/versions";
 import { createBranchFromBase } from "@/wab/server/branch";
-import { reevaluateDataSourceExprOpIds } from "@/wab/server/data-sources/data-source-utils";
 import {
   getLastBundleVersion,
   getMigratedBundle,
@@ -11,14 +10,17 @@ import {
 } from "@/wab/server/db/BundleMigrator";
 import {
   loadDepPackages,
+  loadDepPackagesWithBundles,
   unbundlePkgVersion,
 } from "@/wab/server/db/DbBundleLoader";
+import { getSerializableConnectionOptions } from "@/wab/server/db/DbCon";
 import {
   DbMgr,
   ProjectRevisionError,
   ProofSafeDelete,
   SUPER_USER,
 } from "@/wab/server/db/DbMgr";
+import { getDevFlagsMergedWithOverrides } from "@/wab/server/db/appconfig";
 import {
   getHostlessDataVersionsHash,
   unbundleSite,
@@ -36,28 +38,38 @@ import "@/wab/server/extensions";
 import { logger } from "@/wab/server/observability";
 import { REAL_PLUME_VERSION } from "@/wab/server/pkg-mgr/plume-pkg-mgr";
 
+import { withSpan } from "@/wab/server/observability";
 import { checkEtagSkippable } from "@/wab/server/routes/loader";
 import { moveBundleAssetsToS3 } from "@/wab/server/routes/moveAssetsToS3";
 import { filterProjectsByKind } from "@/wab/server/routes/project-kind-filter";
 import {
+  checkStripeSubscription,
   maybeTriggerPaywall,
-  passPaywall,
 } from "@/wab/server/routes/team-plans";
+<<<<<<< HEAD
 import { mkApiTeam } from "@/wab/server/routes/teams";
 import { applyGlobalContextUpdates } from "@/wab/server/routes/global-context-utils";
+=======
+>>>>>>> upstream/master
 import {
   commitTransaction,
+  parseJsonQueryParam,
   parseMetadata,
   parseQueryParams,
+  passPaywall,
   rollbackTransaction,
   startTransaction,
   superDbMgr,
   userDbMgr,
 } from "@/wab/server/routes/util";
 import { broadcastProjectsMessage } from "@/wab/server/socket-util";
+<<<<<<< HEAD
 import { TutorialType } from "@/wab/server/tutorialdb/tutorialdb-utils";
 import { withSpan } from "@/wab/server/util/apm-util";
 import { logCodegenFailure } from "@/wab/server/workers/ep-codegen-failure-log";
+=======
+import { getEntitledTeam } from "@/wab/server/subscription-status";
+>>>>>>> upstream/master
 import {
   BadRequestError,
   BundleTypeError,
@@ -120,6 +132,7 @@ import {
   getSerializedBundleSize,
   isExpectedBundleVersion,
   parseBundle,
+  pickPartialBundle,
 } from "@/wab/shared/bundles";
 import { componentToDeepReferenced } from "@/wab/shared/cached-selectors";
 import { elementSchemaToTpl } from "@/wab/shared/code-components/code-components";
@@ -133,12 +146,12 @@ import {
   assert,
   ensure,
   ensureType,
+  isNonNil,
   maybe,
   mkShortId,
   mkUuid,
   strictFind,
   uncheckedCast,
-  withoutNils,
 } from "@/wab/shared/common";
 import {
   ComponentType,
@@ -169,36 +182,25 @@ import { mergeUiConfigs } from "@/wab/shared/ui-config-utils";
 import { getLoaderInternalUrl } from "@/wab/shared/urls";
 import { captureException } from "@/wab/server/observability/datadog";
 import { Request, Response } from "express-serve-static-core";
-import {
-  fromPairs,
-  isString,
-  last,
-  map,
-  omit,
-  pick,
-  sortBy,
-  uniq,
-} from "lodash";
-import fetch from "node-fetch";
+import { last, omit, pick, sortBy, uniq } from "lodash";
 import * as Prettier from "prettier";
 import type { SetRequired } from "type-fest";
-import { EntityManager, MigrationExecutor, getConnection } from "typeorm";
+import { EntityManager, MigrationExecutor } from "typeorm";
 
 export function mkApiProject(project: Project): ApiProject {
-  const team = project.workspace?.team
-    ? mkApiTeam(project.workspace.team)
-    : null;
+  const team = project.workspace?.team;
   return {
-    ...omit(project, "workspace"),
+    ...omit(project, "workspace", "secretApiToken"),
     workspaceName: project.workspace?.name || null,
     parentTeamId: team?.parentTeamId || null,
     teamId: project.workspace?.teamId || null,
     teamName: team?.name || null,
-    featureTier: team?.featureTier || null,
+    featureTier: team ? (getEntitledTeam(team).featureTier ?? null) : null,
     uiConfig: mergeUiConfigs(
+      team?.parentTeam?.uiConfig,
       team?.uiConfig,
       project.workspace?.uiConfig,
-      project.uiConfig
+      project.uiConfig,
     ),
     contentCreatorConfig: project.workspace?.team?.featureTier
       ?.editContentCreatorMode
@@ -214,7 +216,7 @@ export function mkApiProject(project: Project): ApiProject {
  * This ensures all broadcast messages contain the same revision fields.
  */
 export function mkRevisionBroadcastData(
-  rev: ProjectRevision
+  rev: ProjectRevision,
 ): MinimalRevisionInfo {
   return {
     createdAt: rev.createdAt,
@@ -234,9 +236,14 @@ export async function listProjects(req: Request, res: Response) {
     data.query === "byIds"
       ? await mgr.getProjectsById(data.projectIds)
       : data.query === "byWorkspace"
+<<<<<<< HEAD
       ? await mgr.getProjectsByWorkspaces([data.workspaceId])
       : await mgr.listProjectsForSelf();
   const projects = filterProjectsByKind(allProjects, data.excludeKinds);
+=======
+        ? await mgr.getProjectsByWorkspaces([data.workspaceId])
+        : await mgr.listProjectsForSelf();
+>>>>>>> upstream/master
 
   const privateProjsIds = projects
     .filter((project) => !project.readableByPublic)
@@ -247,18 +254,18 @@ export async function listProjects(req: Request, res: Response) {
   const perms = (await mgr.getPermissionsForProjects(privateProjsIds)).concat(
     (await mgr.getPermissionsForProjects(publicProjsIds)).filter((perm) => {
       return accessLevelRank(perm.accessLevel) >= accessLevelRank("commenter");
-    })
+    }),
   );
 
   res.json(
     ensureType<ProjectsResponse>({
       projects: projects.map((p) => mkApiProject(p)),
       perms,
-    })
+    }),
   );
 }
 
-export async function createProject(req: Request, res: Response) {
+export async function createProject(req: Request) {
   const mgr = userDbMgr(req);
   const { bundler } = req;
 
@@ -277,24 +284,26 @@ export async function createProject(req: Request, res: Response) {
     projectId: project.id,
   });
   req.promLabels.projectId = project.id;
-  res.json({ project: mkApiProject(project), rev: omit(rev, "data") });
+  return { project: mkApiProject(project), rev: omit(rev, "data") };
 }
 
 export async function createProjectWithHostlessPackages(
   req: Request,
-  res: Response
+  res: Response,
 ) {
   const mgr = userDbMgr(req);
   const { bundler } = req;
 
   const site = createSite();
   const { hostLessPackagesInfo, name } = req.body;
+  const hostLessProjectIds: string[] = [];
   for (const hostLessPackageInfo of hostLessPackagesInfo) {
     const projectDependency = await mgr.createHostLessProject(
       hostLessPackageInfo,
-      bundler
+      bundler,
     );
-    site.projectDependencies.push(projectDependency);
+    site.projectDependencies = [...site.projectDependencies, projectDependency];
+    hostLessProjectIds.push(projectDependency.projectId);
 
     syncGlobalContexts(projectDependency, site);
   }
@@ -306,7 +315,12 @@ export async function createProjectWithHostlessPackages(
   });
 
   req.promLabels.projectId = project.id;
-  res.json({ project: mkApiProject(project), rev: omit(rev, "data") });
+  res.json({
+    project: mkApiProject(project),
+    rev: omit(rev, "data"),
+    // Allows a test to add `hostLessComponents` devflags for packages not yet installed
+    hostLessProjectIds,
+  });
 }
 
 export async function cloneProject(req: Request, res: Response) {
@@ -346,14 +360,6 @@ export async function clonePublishedTemplate(req: Request, res: Response) {
   res.json({ projectId: project.id, token: project.projectApiToken });
 }
 
-type DataSourceReplacement =
-  | {
-      type: string;
-    }
-  | {
-      fakeSourceId: string;
-    };
-
 export async function importProject(req: Request, res: Response) {
   const {
     name,
@@ -362,7 +368,6 @@ export async function importProject(req: Request, res: Response) {
     prefilled,
     keepProjectIdsAndNames,
     updateImportedHostLess,
-    dataSourceReplacement,
     migrationsStrict,
     projectDomains,
   } = req.body as {
@@ -373,13 +378,11 @@ export async function importProject(req: Request, res: Response) {
     keepProjectIdsAndNames?: boolean; // keepProjectIdsAndNames shouldn't be used together with publish
     migrationsStrict?: boolean; // Used for tests only
     updateImportedHostLess?: boolean;
-    dataSourceReplacement?: DataSourceReplacement;
     projectDomains?: string[];
   };
 
   const bundles = JSON.parse(data) as
-    | [string, Bundle][]
-    | ProjectFullDataResponse;
+    [string, Bundle][] | ProjectFullDataResponse;
   const mgr = userDbMgr(req);
 
   if (!Array.isArray(bundles)) {
@@ -396,7 +399,6 @@ export async function importProject(req: Request, res: Response) {
   const project = await doImportProject(bundles, mgr, bundler, {
     projectName: name,
     keepProjectIdsAndNames,
-    dataSourceReplacement,
     migrationsStrict,
   });
   req.promLabels.projectId = project.id;
@@ -418,7 +420,7 @@ export async function importProject(req: Request, res: Response) {
       project.id,
       "1.0.0",
       [],
-      ""
+      "",
     );
     if (prefilled) {
       await mgr.updatePkgVersion(
@@ -427,7 +429,7 @@ export async function importProject(req: Request, res: Response) {
         pkgVersion.branchId,
         {
           isPrefilled: true,
-        }
+        },
       );
     }
   }
@@ -447,17 +449,20 @@ export async function doImportProject(
     keepProjectIdsAndNames?: boolean;
     projectName?: string;
     migrationsStrict?: boolean;
-    dataSourceReplacement?: DataSourceReplacement;
-  }
+  },
 ): Promise<Project> {
   const depBundles = bundles.slice(0, bundles.length - 1);
   const [oldProjectId, siteBundle] = ensure(
     last(bundles),
-    "Couldn't find last bundle"
+    "Couldn't find last bundle",
   );
   const oldToNewUuid = new Map<string, string>();
   const newPkgVersionById = new Map<string, PkgVersion>();
   const oldToNewProjectId = new Map<ProjectId, ProjectId>();
+  const hostLessWorkspaceId = siteBundle.map[siteBundle.root]
+    .hostLessPackageInfo
+    ? (await getDevFlagsMergedWithOverrides(mgr)).hostLessWorkspaceId
+    : undefined;
 
   const migrateBundle = async (bundle: Bundle) => {
     const migrations = await getMigrationsToExecute(bundle.version);
@@ -490,12 +495,12 @@ export async function doImportProject(
             tmpBundler,
             bundle,
             db,
-            entity
+            entity,
           );
           tmpBundler.bundle(
             siteOrProjectDep,
             entity.id,
-            bundle.version || "0-new-version"
+            bundle.version || "0-new-version",
           );
         }
       }
@@ -523,12 +528,12 @@ export async function doImportProject(
         tmpBundler,
         bundle,
         db,
-        entity
+        entity,
       );
       tmpBundler.bundle(
         siteOrProjectDep,
         entity.id,
-        bundle.version || "0-new-version"
+        bundle.version || "0-new-version",
       );
     }
     bundle.version = await getLastBundleVersion();
@@ -543,7 +548,7 @@ export async function doImportProject(
         () =>
           `Xref to missing dep ${
             xref.__xref.uuid
-          }, only know of ${JSON.stringify([...oldToNewUuid.keys()])}`
+          }, only know of ${JSON.stringify([...oldToNewUuid.keys()])}`,
       );
     });
 
@@ -553,15 +558,15 @@ export async function doImportProject(
         () =>
           `Missing dep ${s}, only know of ${JSON.stringify([
             ...oldToNewUuid.keys(),
-          ])}`
-      )
+          ])}`,
+      ),
     );
   };
 
   // Extract project IDs from all bundles and create projects to build
   // the complete oldToNewProjectId mapping before fixing data token refs.
   if (!opts?.keepProjectIdsAndNames) {
-    for (const [i, [id, dep]] of depBundles.entries()) {
+    for (const [i, [, dep]] of depBundles.entries()) {
       // Extract projectId directly from the bundle structure to avoid unbundling
       const rootObj = dep.map[dep.root];
       if (rootObj.__type !== "ProjectDependency") {
@@ -582,6 +587,7 @@ export async function doImportProject(
     // Add main project mapping
     const { project: mainProject } = await mgr.createProject({
       name: opts?.projectName || `Imported Project`,
+      workspaceId: hostLessWorkspaceId,
     });
     oldToNewProjectId.set(oldProjectId as ProjectId, mainProject.id);
   }
@@ -593,7 +599,7 @@ export async function doImportProject(
     const tmpUuid = mkUuid();
     await migrateBundle(dep);
     const projectDep = ensureKnownProjectDependency(
-      bundler.unbundle(dep, tmpUuid)
+      bundler.unbundle(dep, tmpUuid),
     );
 
     // Store the old project ID before it gets changed
@@ -608,7 +614,7 @@ export async function doImportProject(
       : "0.0.1";
 
     const projectDepExists = await mgr.checkIfProjectIdExists(
-      projectDep.projectId
+      projectDep.projectId,
     );
 
     const currentPkg = projectDepExists
@@ -681,7 +687,7 @@ export async function doImportProject(
         JSON.stringify(newBundle),
         [],
         "",
-        rev.revision
+        rev.revision,
       );
     } else {
       newBundle = bundler.bundle(projectDep, tmpUuid, dep.version);
@@ -713,6 +719,7 @@ export async function doImportProject(
           ? opts.projectName
           : `Imported Project`,
       projectId: opts?.keepProjectIdsAndNames ? oldProjectId : undefined,
+      workspaceId: hostLessWorkspaceId,
     });
     project = result.project;
     rev = result.rev;
@@ -720,7 +727,7 @@ export async function doImportProject(
 
   // Ensure we can unbundle the site
   const unbundledSite = ensureKnownSite(
-    bundler.unbundle(siteBundle, project.id)
+    bundler.unbundle(siteBundle, project.id),
   );
 
   // Update data token references for ALL project ID mappings
@@ -732,45 +739,7 @@ export async function doImportProject(
     const newBundle = bundler.bundle(
       unbundledSite,
       project.id,
-      siteBundle.version
-    );
-    Object.assign(siteBundle, newBundle);
-  }
-
-  if (unbundledSite.hostLessPackageInfo) {
-    const devflagsStr = (await mgr.tryGetDevFlagOverrides())?.data;
-    if (devflagsStr) {
-      const devflags = JSON.parse(devflagsStr);
-      const { hostLessWorkspaceId } = devflags;
-      await mgr.updateProject({
-        id: project.id,
-        workspaceId: hostLessWorkspaceId,
-      });
-    }
-  }
-
-  if (opts?.dataSourceReplacement) {
-    let oldToNewSourceIds: Record<string, string> = {};
-    const sourceIds = getAllOpExprSourceIdsUsedInSite(unbundledSite);
-    if ("type" in opts.dataSourceReplacement) {
-      const { type } = opts.dataSourceReplacement;
-      const newDataSource = await mgr.createTutorialDbDataSource(
-        type as TutorialType,
-        project.workspaceId!,
-        "Imported data source"
-      );
-      oldToNewSourceIds = fromPairs(
-        sourceIds.map((id) => [id, newDataSource.id])
-      );
-    } else {
-      const { fakeSourceId } = opts.dataSourceReplacement;
-      oldToNewSourceIds = fromPairs(sourceIds.map((id) => [id, fakeSourceId]));
-    }
-    await reevaluateDataSourceExprOpIds(mgr, unbundledSite, oldToNewSourceIds);
-    const newBundle = bundler.bundle(
-      unbundledSite,
-      project.id,
-      siteBundle.version
+      siteBundle.version,
     );
     Object.assign(siteBundle, newBundle);
   }
@@ -781,14 +750,14 @@ export async function doImportProject(
   try {
     await mgr.allowProjectToDataSources(
       project.id,
-      sourceIds as DataSourceId[]
+      sourceIds as DataSourceId[],
     );
   } catch (err) {
-    logger().error(
+    logger.error(
       `Failed to allow project ${project.id} to data sources ${sourceIds.join(
-        ","
+        ",",
       )}`,
-      err
+      err,
     );
   }
 
@@ -813,7 +782,7 @@ export async function doImportProject(
     const depBundle = bundler.bundle(
       dep,
       project.id,
-      await getLastBundleVersion()
+      await getLastBundleVersion(),
     );
 
     const pkgVersion = await mgr.insertPkgVersion(
@@ -822,7 +791,7 @@ export async function doImportProject(
       JSON.stringify(depBundle),
       [],
       "",
-      latestRev.revision
+      latestRev.revision,
     );
 
     ensureKnownProjectDependency(bundler.unbundle(depBundle, pkgVersion.id));
@@ -834,7 +803,7 @@ export async function doImportProject(
 async function importFullProjectData(
   data: ProjectFullDataResponse,
   mgr: DbMgr,
-  bundler: Bundler
+  bundler: Bundler,
 ) {
   const { branches, pkgVersions, project: projectData, revisions } = data;
   const { project: newProject } = await mgr.createProject({
@@ -868,7 +837,7 @@ async function importFullProjectData(
           },
           tryGetDevFlagOverrides: () => undefined,
         } as any,
-        { id: "id" } as PkgVersion | ProjectRevision
+        { id: "id" } as PkgVersion | ProjectRevision,
       );
       bundle.version = migration.name;
     }
@@ -884,7 +853,7 @@ async function importFullProjectData(
         () =>
           `Xref to missing dep ${
             xref.__xref.uuid
-          }, only know of ${JSON.stringify([...oldToNewPkgVersionId.keys()])}`
+          }, only know of ${JSON.stringify([...oldToNewPkgVersionId.keys()])}`,
       );
     });
 
@@ -894,8 +863,8 @@ async function importFullProjectData(
         () =>
           `Missing dep ${s}, only know of ${JSON.stringify([
             ...oldToNewPkgVersionId.keys(),
-          ])}`
-      )
+          ])}`,
+      ),
     );
   };
 
@@ -934,22 +903,22 @@ async function importFullProjectData(
     const tmpUuid = mkUuid();
     await migrateBundle(dep);
     const projectDep = ensureKnownProjectDependency(
-      bundler.unbundle(dep, tmpUuid)
+      bundler.unbundle(dep, tmpUuid),
     );
 
     const newProjectId = ensure(
       oldToNewProjectId.get(depProjectId),
-      () => `Missing new project ID for ${depProjectId}`
+      () => `Missing new project ID for ${depProjectId}`,
     );
     const newPkgId = ensure(
       oldProjectIdToNewPkgId.get(depProjectId),
-      () => `Missing new pkg ID for ${depProjectId}`
+      () => `Missing new pkg ID for ${depProjectId}`,
     );
 
     // Fix data token references to use the new project IDs for all pkgVersions
-    logger().error(`FIXING ${[...oldToNewProjectId].length}`);
+    logger.error(`FIXING ${[...oldToNewProjectId].length}`);
     oldToNewProjectId.forEach((newDepId, oldDepId) => {
-      logger().error(`FIXING ${oldDepId}, ${newDepId}`);
+      logger.error(`FIXING ${oldDepId}, ${newDepId}`);
       fixDataTokenProjectRefs(projectDep.site, oldDepId, newDepId);
     });
 
@@ -976,7 +945,7 @@ async function importFullProjectData(
           name: "tmp-branch-" + mkShortId(),
           pkgVersion: ensure(
             newPkgVersionById.get(prevPkgVersion!),
-            () => `Failed to get PkgVersion by id ${prevPkgVersion}`
+            () => `Failed to get PkgVersion by id ${prevPkgVersion}`,
           ),
         });
       }
@@ -989,7 +958,7 @@ async function importFullProjectData(
       [],
       "",
       rev.revision,
-      branchId !== MainBranchId ? tmpBranch!.id : undefined
+      branchId !== MainBranchId ? tmpBranch!.id : undefined,
     );
 
     // unbundle with the correct uuid
@@ -1005,13 +974,13 @@ async function importFullProjectData(
     const oldPkgVersionId = projectData.commitGraph.branches[branchData.id];
     const newPkgVersionId = ensure(
       oldToNewPkgVersionId.get(oldPkgVersionId),
-      () => `Failed to get new uuid for PkgVersion ${oldPkgVersionId}`
+      () => `Failed to get new uuid for PkgVersion ${oldPkgVersionId}`,
     );
     let newBranchId: BranchId | undefined = undefined;
     const branchRevisionData = ensure(
       revisions.find(({ branchId }) => branchId === branchData.id),
       () =>
-        `Couldn't find revision for branch ${branchData.name} (${branchData.id})`
+        `Couldn't find revision for branch ${branchData.name} (${branchData.id})`,
     );
 
     if (branchData.id !== MainBranchId) {
@@ -1019,7 +988,7 @@ async function importFullProjectData(
         name: branchData.name,
         pkgVersion: ensure(
           newPkgVersionById.get(newPkgVersionId),
-          () => `Failed to get PkgVersion by id ${newPkgVersionId}`
+          () => `Failed to get PkgVersion by id ${newPkgVersionId}`,
         ),
       });
       newBranchId = newBranch.id;
@@ -1048,7 +1017,9 @@ async function importFullProjectData(
       revisionNum:
         (await mgr.getLatestProjectRevNumber(
           newProject.id,
-          branchData.id !== MainBranchId ? { branchId: newBranchId } : undefined
+          branchData.id !== MainBranchId
+            ? { branchId: newBranchId }
+            : undefined,
         )) + 1,
       ...(branchData.id !== MainBranchId ? { branchId: newBranchId } : {}),
     });
@@ -1069,7 +1040,7 @@ async function importFullProjectData(
         name: "tmp-branch-" + mkShortId(),
         pkgVersion: ensure(
           newPkgVersionById.get(prevPkgVersion!),
-          () => `Failed to get PkgVersion by id ${prevPkgVersion}`
+          () => `Failed to get PkgVersion by id ${prevPkgVersion}`,
         ),
       });
     }
@@ -1080,7 +1051,7 @@ async function importFullProjectData(
       [],
       "",
       1,
-      tmpBranch!.id
+      tmpBranch!.id,
     );
     oldToNewPkgVersionId.set(oldPkgVersionId, pkgVersion.id);
   }
@@ -1089,43 +1060,41 @@ async function importFullProjectData(
   }
   await mgr.updateCommitGraphForProject(newProject.id, (graph) => {
     graph.branches = Object.fromEntries(
-      withoutNils(
-        Object.entries(projectData.commitGraph.branches).map(
-          ([oldBranchId, oldPkgVersionId]) =>
-            oldBranchId === MainBranchId ||
-            oldToNewBranchId.has(oldBranchId as BranchId)
-              ? [
-                  oldBranchId === MainBranchId
-                    ? oldBranchId
-                    : ensure(
-                        oldToNewBranchId.get(oldBranchId as BranchId),
-                        () => `Couldn't find new branch for ${oldBranchId}`
-                      ),
-                  ensure(
-                    oldToNewPkgVersionId.get(oldPkgVersionId),
-                    () =>
-                      `Couldn't find new pkgVersionId for ${oldPkgVersionId}`
-                  ) as PkgVersionId,
-                ]
-              : undefined
+      Object.entries(projectData.commitGraph.branches)
+        .map(([oldBranchId, oldPkgVersionId]) =>
+          oldBranchId === MainBranchId ||
+          oldToNewBranchId.has(oldBranchId as BranchId)
+            ? [
+                oldBranchId === MainBranchId
+                  ? oldBranchId
+                  : ensure(
+                      oldToNewBranchId.get(oldBranchId as BranchId),
+                      () => `Couldn't find new branch for ${oldBranchId}`,
+                    ),
+                ensure(
+                  oldToNewPkgVersionId.get(oldPkgVersionId),
+                  () => `Couldn't find new pkgVersionId for ${oldPkgVersionId}`,
+                ) as PkgVersionId,
+              ]
+            : undefined,
         )
-      )
+        .filter(isNonNil),
     );
     graph.parents = Object.fromEntries(
       Object.entries(projectData.commitGraph.parents).map(
         ([oldChildrenId, oldParentIds]) => [
           ensure(
             oldToNewPkgVersionId.get(oldChildrenId),
-            () => `Couldn't find new pkgVersionId for ${oldChildrenId}`
+            () => `Couldn't find new pkgVersionId for ${oldChildrenId}`,
           ),
           oldParentIds.map((oldParentId) =>
             ensure(
               oldToNewPkgVersionId.get(oldParentId),
-              () => `Couldn't find new pkgVersionId for ${oldParentId}`
-            )
+              () => `Couldn't find new pkgVersionId for ${oldParentId}`,
+            ),
           ),
-        ]
-      )
+        ],
+      ),
     );
   });
 
@@ -1153,9 +1122,9 @@ export async function getModelUpdates(req: Request, res: Response) {
     await mgr.getPartialRevsFromRevisionNumber(
       projectId,
       revisionNum,
-      branchId
+      branchId,
     ),
-    (p) => p.revision
+    (p) => p.revision,
   );
   const latestVersion = await getLastBundleVersion();
   if (
@@ -1180,25 +1149,19 @@ export async function getModelUpdates(req: Request, res: Response) {
     // Merge partial changes since that revision
     let data = getBundle(partialChanges[0], latestVersion);
     const deletedIids = new Set(
-      JSON.parse(partialChanges[0].deletedIids) as string[]
-    );
-    const modifiedComponentIids = new Set(
-      partialChanges[0].modifiedComponentIids ?? []
+      JSON.parse(partialChanges[0].deletedIids) as string[],
     );
     for (const change of partialChanges.slice(1)) {
       const changeBundle = getBundle(change, latestVersion);
       const newDeletedIids = JSON.parse(change.deletedIids) as string[];
       Object.keys(changeBundle.map).forEach((iid) => deletedIids.delete(iid));
       newDeletedIids.forEach((iid) => deletedIids.add(iid));
-      change.modifiedComponentIids?.forEach((c) =>
-        modifiedComponentIids.add(c)
-      );
       const newMap = { ...data.map };
       Object.entries(changeBundle.map).forEach(([iid, json]) => {
         if (newMap[iid]) {
           assert(
             newMap[iid].__type === json.__type,
-            `newMap[${iid}] has type ${newMap[iid].__type} but json.__type is ${json.__type}`
+            `newMap[${iid}] has type ${newMap[iid].__type} but json.__type is ${json.__type}`,
           );
           Object.assign(newMap[iid], json);
         } else {
@@ -1218,7 +1181,6 @@ export async function getModelUpdates(req: Request, res: Response) {
         .revision,
       depPkgs: deps.filter((dep) => !installedDeps.has(dep.id)),
       deletedIids: Array.from(deletedIids),
-      modifiedComponentIids: Array.from(modifiedComponentIids),
     });
   }
 }
@@ -1246,11 +1208,11 @@ async function ensureSchemaIsUpToDate(req: Request) {
   }
 
   const latestModelVersion = await getCurrentModelVersion(
-    req.txMgr || req.noTxMgr
+    req.txMgr || req.noTxMgr,
   );
   if (req.body.modelVersion !== latestModelVersion) {
-    logger().info(
-      `stale model version: ${req.body.modelVersion} !== ${latestModelVersion}`
+    logger.info(
+      `stale model version: ${req.body.modelVersion} !== ${latestModelVersion}`,
     );
     throw new SchemaMismatchError();
   }
@@ -1308,7 +1270,7 @@ export async function saveProjectRev(req: Request, res: Response) {
 
     const mgr = userDbMgr(req);
     const { projectId, branchId } = parseProjectBranchId(
-      req.params.projectBranchId
+      req.params.projectBranchId,
     );
 
     const project = await mgr.getProjectById(projectId);
@@ -1328,7 +1290,7 @@ export async function saveProjectRev(req: Request, res: Response) {
           throw new ProjectRevisionError(
             `Tried saving revision ${+req.params.revision}, but expecting ${
               rev.revision + 1
-            } since latest saved revision is ${rev.revision}`
+            } since latest saved revision is ${rev.revision}`,
           );
         }
 
@@ -1343,7 +1305,7 @@ export async function saveProjectRev(req: Request, res: Response) {
           } else {
             assert(
               mergedData.map[iid].__type === partialInst.__type,
-              `mergedData.map[${iid}] has type ${mergedData.map[iid].__type} but partialInst.__type is ${partialInst.__type}`
+              `mergedData.map[${iid}] has type ${mergedData.map[iid].__type} but partialInst.__type is ${partialInst.__type}`,
             );
             Object.assign(mergedData.map[iid], partialInst);
           }
@@ -1400,7 +1362,7 @@ export async function saveProjectRev(req: Request, res: Response) {
       },
       {
         sampleThreshold: 0.1,
-      }
+      },
     );
 
     const rev = await mgr.saveProjectRev({
@@ -1411,20 +1373,16 @@ export async function saveProjectRev(req: Request, res: Response) {
     });
 
     if (req.body.incremental) {
-      const partial = await (async () => {
-        const bundle = getBundle({ data }, await getLastBundleVersion());
-        const partialData = getBundle(req.body, await getLastBundleVersion());
-        bundle.map = pick(bundle.map, Object.keys(partialData.map)) as any;
-        Object.keys(bundle.map).forEach((iid) => {
-          const fields = Object.keys(partialData.map[iid]);
-          bundle.map[iid] = pick(bundle.map[iid], fields) as any;
-        });
-        return JSON.stringify(bundle);
-      })();
+      // Pick from mergedBundle rather than re-parsing `data`, which costs a
+      // full JSON.parse() on the event loop for large projects.
+      const partial = JSON.stringify(
+        pickPartialBundle(
+          mergedBundle,
+          getBundle(req.body, await getLastBundleVersion()),
+        ),
+      );
 
       const deletedIids: string[] = req.body.toDeleteIids || [];
-      const modifiedComponentIids: string[] =
-        req.body.modifiedComponentIids || [];
 
       await mgr.savePartialRevision({
         projectId,
@@ -1433,7 +1391,6 @@ export async function saveProjectRev(req: Request, res: Response) {
         deletedIids: JSON.stringify(deletedIids),
         branchId,
         projectRevisionId: rev.id,
-        modifiedComponentIids: modifiedComponentIids,
       });
     } else {
       // If we're saving the entire bundle, it's better not to save it as an
@@ -1466,7 +1423,7 @@ async function getCurrentModelVersion(em: EntityManager) {
   const migrations = await migrator.getExecutedMigrations();
   return Math.max(
     -1,
-    ...migrations.map((m) => (m.id === undefined ? -1 : m.id))
+    ...migrations.map((m) => (m.id === undefined ? -1 : m.id)),
   );
 }
 
@@ -1477,7 +1434,7 @@ export async function listBranchesForProject(req: Request, res: Response) {
   res.json(
     ensureType<ListBranchesResponse>({
       branches,
-    })
+    }),
   );
 }
 
@@ -1492,7 +1449,7 @@ export async function createBranch(req: Request, res: Response) {
   res.json(
     ensureType<CreateBranchResponse>({
       branch,
-    })
+    }),
   );
 }
 
@@ -1523,20 +1480,22 @@ export async function setMainBranchProtection(req: Request, res: Response) {
   res.json({});
 }
 
-export async function getProjectRev(req: Request, res: Response) {
+export async function getProjectRev(req: Request) {
   const revisionId = req.query.revisionId
-    ? JSON.parse(req.query.revisionId as string)
+    ? parseJsonQueryParam(req, "revisionId")
     : undefined;
   const revisionNum = req.query.revisionNum;
   if (revisionNum !== undefined) {
-    logger().info(`revisionNum is ${revisionNum}. ${isString(revisionNum)}`);
+    logger.info(
+      `revisionNum is ${revisionNum}. ${typeof revisionNum === "string"}`,
+    );
   }
   const dontMigrateProject =
     !!req.query.dontMigrateProject &&
-    (JSON.parse(req.query.dontMigrateProject as string) as boolean);
+    (parseJsonQueryParam(req, "dontMigrateProject") as boolean);
   const mgr = userDbMgr(req);
   const { projectId, branchId } = parseProjectBranchId(
-    req.params.projectBranchId
+    req.params.projectBranchId,
   );
   const branch = branchId ? await mgr.getBranchById(branchId) : undefined;
   const project = await mgr.getProjectById(projectId);
@@ -1546,7 +1505,7 @@ export async function getProjectRev(req: Request, res: Response) {
       ? await mgr.getProjectRevision(
           projectId,
           revisionNum !== undefined ? +revisionNum : revisionId!,
-          branchId
+          branchId,
         )
       : await mgr.getLatestProjectRev(projectId, { branchId });
   const perms = project.readableByPublic
@@ -1559,7 +1518,7 @@ export async function getProjectRev(req: Request, res: Response) {
   const depPkgs = await loadDepPackages(
     mgr,
     dontMigrateProject ? JSON.parse(rev.data) : await getMigratedBundle(rev),
-    { dontMigrateBundle: dontMigrateProject }
+    { dontMigrateBundle: dontMigrateProject },
   );
   const modelVersion = await getCurrentModelVersion(req.txMgr || req.noTxMgr);
   const hostlessDataVersion = (await mgr.getHostlessVersion()).versionCount;
@@ -1585,7 +1544,7 @@ export async function getProjectRev(req: Request, res: Response) {
     branchId,
     branchName: branch?.name,
   });
-  res.json({
+  return {
     rev,
     project: mkApiProject(project),
     perms,
@@ -1597,15 +1556,15 @@ export async function getProjectRev(req: Request, res: Response) {
     hasAppAuth,
     appAuthProvider,
     isMainBranchProtected: !!project.isMainBranchProtected,
-  });
+  };
 }
 
 export async function getProjectRevWithoutData(req: Request, res: Response) {
   const revisionId = req.query.revisionId
-    ? JSON.parse(req.query.revisionId as string)
+    ? parseJsonQueryParam(req, "revisionId")
     : undefined;
   const branchId = req.query.branchId
-    ? JSON.parse(req.query.branchId as string)
+    ? parseJsonQueryParam(req, "branchId")
     : undefined;
   const mgr = userDbMgr(req);
   const projectId = req.params.projectId;
@@ -1616,13 +1575,14 @@ export async function getProjectRevWithoutData(req: Request, res: Response) {
       ? await mgr.getProjectRevision(
           projectId,
           revisionId,
-          branchId ? branchId : undefined
+          branchId ?? undefined,
+          { includeData: false },
         )
-      : await mgr.getLatestProjectRev(
-          projectId,
-          branchId ? { branchId } : undefined
-        ),
-    "data"
+      : await mgr.getLatestProjectRev(projectId, {
+          branchId,
+          includeData: false,
+        }),
+    "data",
   );
   const perms = project.readableByPublic
     ? (await mgr.getPermissionsForProject(projectId)).filter((perm) => {
@@ -1636,7 +1596,7 @@ export async function getProjectRevWithoutData(req: Request, res: Response) {
       rev,
       project: mkApiProject(project),
       perms,
-    })
+    }),
   );
 }
 
@@ -1644,18 +1604,18 @@ export async function getFullProjectData(req: Request, res: Response) {
   const mgr = userDbMgr(req);
   const projectId = req.params.projectId as ProjectId;
   const branchIdOrNamesVersioned = JSON.parse(
-    req.query.branchIds as string
+    req.query.branchIds as string,
   ) as string[];
   const { branches, pkgVersions, project, revisions, commitGraph } =
     await mgr.getProjectAndBranchesByIdOrNames(
       projectId,
-      branchIdOrNamesVersioned
+      branchIdOrNamesVersioned,
     );
   const revBundles = await Promise.all(
-    revisions.map((rev) => getMigratedBundle(rev))
+    revisions.map((rev) => getMigratedBundle(rev)),
   );
   const pkgVersionBundles = await Promise.all(
-    pkgVersions.map((pkgVersion) => getMigratedBundle(pkgVersion))
+    pkgVersions.map((pkgVersion) => getMigratedBundle(pkgVersion)),
   );
   const deps = await loadDepPackages(mgr, [
     ...revBundles,
@@ -1674,7 +1634,7 @@ export async function getFullProjectData(req: Request, res: Response) {
           projectId: (await mgr.getPkgById(pkgVersion.pkgId)).projectId,
           version: pkgVersion.version,
           branchId: (pkgVersion.branchId as BranchId) ?? MainBranchId,
-        }))
+        })),
       ),
       project: {
         id: project.id,
@@ -1685,9 +1645,9 @@ export async function getFullProjectData(req: Request, res: Response) {
         revisions.map(async (rev) => ({
           branchId: rev.branchId ?? MainBranchId,
           data: await getMigratedBundle(rev),
-        }))
+        })),
       ),
-    })
+    }),
   );
 }
 
@@ -1697,15 +1657,25 @@ export async function updateProject(req: Request, res: Response) {
 
   const { commit, rollback } = await startTransaction(req, async () => {
     const mgr = userDbMgr(req);
+    if (data.workspaceId) {
+      // Refresh Stripe state to verify the move is to a paid team.
+      const destination = await mgr.getWorkspaceById(data.workspaceId);
+      await checkStripeSubscription(req, getEntitledTeam(destination.team));
+    }
     const project = await mgr.updateProject(
       {
         id: projectId,
         ...data,
       },
-      data.regenerateSecretApiToken
+      data.regenerateSecretApiToken,
     );
+    // Only return the secret token to callers who asked to regenerate it, which
+    // requires "editor". Returning it on every update would leak it to "content"
+    // collaborators who renames the project.
     const regeneratedSecretApiToken: string | undefined =
-      project.secretApiToken ?? undefined;
+      data.regenerateSecretApiToken
+        ? (project.secretApiToken ?? undefined)
+        : undefined;
 
     req.promLabels.projectId = project.id;
     const apiProject = mkApiProject(project);
@@ -1730,7 +1700,7 @@ export async function updateProject(req: Request, res: Response) {
     if (data.workspaceId) {
       await mgr.moveAppAuthToWorkspace(
         projectId as ProjectId,
-        data.workspaceId
+        data.workspaceId,
       );
     }
 
@@ -1763,13 +1733,13 @@ export async function updateHostUrl(req: Request, res: Response) {
   const projectId = req.params.projectId;
   if (
     !("hostUrl" in data) ||
-    (data.hostUrl != null && !isString(data.hostUrl))
+    (data.hostUrl != null && typeof data.hostUrl !== "string")
   ) {
     throw new BadRequestError(
-      `Unexpected hostUrl to be of type ${typeof data.hostUrl}`
+      `Unexpected hostUrl to be of type ${typeof data.hostUrl}`,
     );
   }
-  logger().info(`Updating project ${projectId} hostUrl ${data.hostUrl}`);
+  logger.info(`Updating project ${projectId} hostUrl ${data.hostUrl}`);
   if (data.branchId == null) {
     const project = await mgr.updateProject({
       id: projectId,
@@ -1780,7 +1750,7 @@ export async function updateHostUrl(req: Request, res: Response) {
         hostUrl: project.hostUrl,
         branchId: null,
         updatedAt: project.updatedAt,
-      })
+      }),
     );
   } else {
     const branch = await mgr.updateBranch(data.branchId, {
@@ -1794,12 +1764,12 @@ export async function updateHostUrl(req: Request, res: Response) {
         hostUrl: branch.hostUrl,
         branchId: branch.id,
         updatedAt: branch.updatedAt,
-      })
+      }),
     );
   }
 }
 
-const _ProofSafeDelete: ProofSafeDelete = toOpaque({
+const _ProofSafeDelete: ProofSafeDelete = toTagged({
   SafeDelete: "SafeDelete",
 });
 
@@ -1812,7 +1782,7 @@ const _ProofSafeDelete: ProofSafeDelete = toOpaque({
  */
 export async function doSafelyDeleteProject(
   dbMgr: DbMgr,
-  projectId: ProjectId
+  projectId: ProjectId,
 ) {
   await onProjectDelete(dbMgr, projectId);
   await dbMgr.deleteProject(projectId, _ProofSafeDelete);
@@ -1820,7 +1790,7 @@ export async function doSafelyDeleteProject(
 
 export async function deleteProject(req: Request, res: Response) {
   const mgr = userDbMgr(req);
-  await doSafelyDeleteProject(mgr, toOpaque(req.params.projectId));
+  await doSafelyDeleteProject(mgr, toTagged(req.params.projectId));
   req.promLabels.projectId = req.params.projectId;
   res.json({ deletedId: req.params.projectId });
 }
@@ -1881,31 +1851,27 @@ async function getPkgWithDeps(
   mgr: DbMgr,
   pkg: PkgVersion,
   meta?: boolean,
-  opts?: { dontMigrateProject?: boolean }
+  opts?: { dontMigrateProject?: boolean },
 ) {
   const bundle: Bundle = opts?.dontMigrateProject
     ? JSON.parse(pkg.model)
     : await getMigratedBundle(pkg);
-  const depPkgs = await loadDepPackages(mgr, bundle);
-
-  // Ensure deps pkg bundles are up to date.
-  await Promise.all(depPkgs.map((depPkg) => getMigratedBundle(depPkg)));
-  const result = meta
+  const deps = await loadDepPackagesWithBundles(mgr, bundle, getMigratedBundle);
+  return meta
     ? {
         pkg: omit(pkg, "model"),
-        depPkgs: map(depPkgs, (v) => omit(v, "model")),
+        depPkgs: deps.map(({ pkg }) => omit(pkg, "model")),
       }
     : {
-        pkg,
-        depPkgs,
+        pkg: pkg.toJSONWithModel(bundle),
+        depPkgs: deps.map(({ pkg, bundle }) => pkg.toJSONWithModel(bundle)),
       };
-  return result;
 }
 
 async function getPkgVersionEtag(
   req: Request,
   pkgId: string,
-  pkgVersion: string
+  pkgVersion: string,
 ) {
   const mgr = superDbMgr(req);
   const bundleVersion = await getLastBundleVersion();
@@ -1920,21 +1886,18 @@ export async function getPkgVersionByProjectId(req: Request, res: Response) {
   const pkg = await mgr.getPkgByProjectId(projectId);
   assert(
     pkg,
-    "No package found for projectId. Project has no published version"
+    "No package found for projectId. Project has no published version",
   );
 
   if (!pkg) {
     throw new BadRequestError("Missing sysname or projectId");
   }
 
-  const versionStrings = await mgr.getPkgVersionStrings(pkg.id);
-  const chosenVersion =
-    version === "latest" ? versionStrings.slice(-1)[0] : version;
-  ensure(
-    versionStrings.includes(chosenVersion),
-    `Unknown version ${chosenVersion}`
-  );
-
+  const chosenVersion = (
+    await mgr.getPkgVersion(pkg.id, version, undefined, {
+      noModel: true,
+    })
+  ).version;
   const etag = await getPkgVersionEtag(req, pkg.id, chosenVersion);
 
   if (checkEtagSkippable(req, res, etag)) {
@@ -1952,13 +1915,13 @@ export async function getPkgVersion(req: Request, res: Response) {
   const mgr = userDbMgr(req);
   const pkgId: string = req.params.pkgId;
   const version: string | undefined = req.query.version
-    ? JSON.parse(req.query.version as string)
+    ? parseJsonQueryParam(req, "version")
     : undefined;
   const meta: boolean | undefined = req.query.meta
-    ? JSON.parse(req.query.meta as string)
+    ? parseJsonQueryParam(req, "meta")
     : undefined;
   const branchId = req.query.branchId
-    ? JSON.parse(req.query.branchId as string)
+    ? parseJsonQueryParam(req, "branchId")
     : undefined;
   const dontMigrateProject = !!req.query.dontMigrateProject;
 
@@ -1966,7 +1929,7 @@ export async function getPkgVersion(req: Request, res: Response) {
     pkgId,
     version,
     undefined,
-    branchId ? { branchId } : undefined
+    branchId ? { branchId } : undefined,
   );
 
   const etag = await getPkgVersionEtag(req, pkgId, pkg.version);
@@ -1983,12 +1946,12 @@ export async function getPkgVersion(req: Request, res: Response) {
 
 export async function listUnpublishedProjectRevisions(
   req: Request,
-  res: Response
+  res: Response,
 ) {
   const mgr = userDbMgr(req);
   const projectId = req.params.projectId;
   const branchId = req.query.branchId
-    ? JSON.parse(req.query.branchId as string)
+    ? parseJsonQueryParam(req, "branchId")
     : undefined;
   const revisionNumGt = req.query.revisionNumGt
     ? parseInt(req.query.revisionNumGt as string)
@@ -1999,6 +1962,7 @@ export async function listUnpublishedProjectRevisions(
   const latest = pkg
     ? await mgr.tryGetPkgVersion(pkg.id, undefined, undefined, {
         branchId,
+        noModel: true,
       })
     : null;
   const revisions = await mgr.listProjectRevisions(projectId, {
@@ -2021,7 +1985,7 @@ export async function getProjectRevision(req: Request, res: Response) {
 
   const projectRev = ensure(
     await mgr.tryGetProjectRevById(projectId, revisionId),
-    "Project revision should exist"
+    "Project revision should exist",
   );
   const bundle = parseBundle(projectRev);
   const depPkgs = await loadDepPackages(mgr, bundle);
@@ -2060,36 +2024,44 @@ export async function computeNextProjectVersion(req: Request, res: Response) {
     await mgr.computeNextProjectVersion(
       projectId as ProjectId,
       body.revisionNum,
-      body.branchId
-    )
+      body.branchId,
+    ),
   );
 }
 
 export async function prefillPkgVersion(
   req: Request,
   projectId: string,
-  pkgVersion: Pick<PkgVersion, "id" | "version" | "pkgId" | "branchId">
+  pkgVersion: Pick<PkgVersion, "id" | "version" | "pkgId" | "branchId">,
 ) {
   // Take this opportunity to fire off a pre-fill request to codegen-origin
-  logger().info(
-    `Pre-filling for ${projectId}@${pkgVersion.version} against ${req.devflags.codegenOriginHost}`
+  logger.info(
+    `Pre-filling for ${projectId}@${pkgVersion.version} against ${req.devflags.codegenOriginHost}`,
   );
   try {
     const fetchResponse = await fetch(
       `${req.devflags.codegenOriginHost}/api/v1/loader/code/prefill/${pkgVersion.id}`,
       {
         method: "POST",
+<<<<<<< HEAD
         headers: { "x-request-id": req.id },
       }
+=======
+      },
+>>>>>>> upstream/master
     );
     if (fetchResponse.status !== 200) {
       throw new Error(await fetchResponse.text());
     }
   } catch (err) {
     await req.con.transaction(async (entMgr) => {
-      logger().error(
+      logger.error(
         `Error pre-filling ${projectId}@${pkgVersion.version}; marking as pre-filled anyway`,
+<<<<<<< HEAD
         { err, error_message: err instanceof Error ? err.message : String(err) }
+=======
+        err,
+>>>>>>> upstream/master
       );
       const superMgr = new DbMgr(entMgr, SUPER_USER);
       await superMgr.updatePkgVersion(
@@ -2098,7 +2070,7 @@ export async function prefillPkgVersion(
         pkgVersion.branchId,
         {
           isPrefilled: true,
-        }
+        },
       );
     });
   }
@@ -2109,13 +2081,13 @@ export async function publishProject(req: Request, res: Response) {
   const body = uncheckedCast<PublishProjectRequest>(req.body);
   if (body.version && !semver.valid(body.version)) {
     throw new BadRequestError(
-      `Invalid publish version; please use a valid semver version like "1.2.3".`
+      `Invalid publish version; please use a valid semver version like "1.2.3".`,
     );
   }
 
   const { commit, rollback } = await startTransaction(req, async () => {
     const mgr = userDbMgr(req);
-    logger().info(`Publishing project ${projectId}...`);
+    logger.info(`Publishing project ${projectId}...`);
     const { pkgVersion, usedSiteFeatures } = await mgr.publishProject(
       projectId,
       body.version,
@@ -2123,7 +2095,7 @@ export async function publishProject(req: Request, res: Response) {
       body.description,
       body.revisionNum,
       body.hostLessPackage,
-      body.branchId
+      body.branchId,
     );
     req.promLabels.projectId = projectId;
     const project = await mgr.getProjectById(projectId);
@@ -2149,7 +2121,7 @@ export async function publishProject(req: Request, res: Response) {
       undefined,
       {
         verifyMonthlyViews: req.devflags.verifyMonthlyViews,
-      }
+      },
     );
     if (paywall.paywall === "pass") {
       return commitTransaction({ paywall, pkgVersion });
@@ -2162,13 +2134,13 @@ export async function publishProject(req: Request, res: Response) {
   res.json(response);
 
   if (commit) {
-    logger().info(`Publishing project ${projectId}... done`);
+    logger.info(`Publishing project ${projectId}... done`);
 
     await prefillPkgVersion(req, projectId, commit.pkgVersion);
 
     // Broadcast to publish listeners
-    logger().info(
-      `Broadcasting publish event for ${projectId}@${commit.pkgVersion.version}`
+    logger.info(
+      `Broadcasting publish event for ${projectId}@${commit.pkgVersion.version}`,
     );
     await broadcastProjectsMessage({
       room: `projects/${projectId}`,
@@ -2185,7 +2157,9 @@ export async function getPkgVersionPublishStatus(req: Request, res: Response) {
   const projectApiToken = await mgr.validateOrGetProjectApiToken(projectId);
   const loaderPubilshments = await mgr.getRecentLoaderPublishments(projectId);
   const pkgVersionId = req.params.pkgVersionId;
-  const pkgVersion = await mgr.getPkgVersionById(pkgVersionId);
+  const pkgVersion = await mgr.getPkgVersionById(pkgVersionId, {
+    noModel: true,
+  });
 
   let isRedirectingToLatest = false;
 
@@ -2200,7 +2174,7 @@ export async function getPkgVersionPublishStatus(req: Request, res: Response) {
         headers: {
           "x-plasmic-api-project-tokens": `${projectId}:${projectApiToken}`,
         },
-      }
+      },
     );
 
     let redirectLocation = redirectRes.headers.get("location");
@@ -2209,7 +2183,9 @@ export async function getPkgVersionPublishStatus(req: Request, res: Response) {
     // instead of a redirect (see PLA-12576)
     if (!redirectLocation && redirectRes.status === 200) {
       try {
-        const jsonBody = await redirectRes.json();
+        const jsonBody = (await redirectRes.json()) as {
+          redirectUrl?: string;
+        };
         if (jsonBody.redirectUrl) {
           redirectLocation = jsonBody.redirectUrl;
         }
@@ -2221,9 +2197,10 @@ export async function getPkgVersionPublishStatus(req: Request, res: Response) {
     if (redirectLocation) {
       try {
         const decodedUri = decodeURIComponent(redirectLocation);
-        const redirectProjectId = new URL(decodedUri).searchParams.get(
-          "projectId"
-        );
+        const redirectProjectId = new URL(
+          decodedUri,
+          "http://fake-url",
+        ).searchParams.get("projectId");
         const redirectProjectVersion =
           redirectProjectId && redirectProjectId.split("@")[1];
 
@@ -2259,7 +2236,7 @@ export async function listPkgVersionsWithoutData(req: Request, res: Response) {
   const pkgId = req.params.pkgId;
   const branchId =
     req.query.branchId != null
-      ? (JSON.parse(req.query.branchId as string) as BranchId)
+      ? (parseJsonQueryParam(req, "branchId") as BranchId)
       : undefined;
   const pkgVersions = await mgr.listPkgVersions(pkgId, {
     includeData: false,
@@ -2283,7 +2260,7 @@ export async function updatePkgVersion(req: Request, res: Response) {
       pkgId,
       version,
       branchId,
-      toMerge
+      toMerge,
     );
 
     return commitTransaction({ oldPkgVersion, pkgVersion });
@@ -2297,8 +2274,8 @@ export async function updatePkgVersion(req: Request, res: Response) {
     const projectId = (await userDbMgr(req).getPkgById(commit.pkgVersion.pkgId))
       .projectId;
 
-    logger().info(
-      `Broadcasting publish event for ${projectId}@${commit.pkgVersion.version} because of tags change`
+    logger.info(
+      `Broadcasting publish event for ${projectId}@${commit.pkgVersion.version} because of tags change`,
     );
     await broadcastProjectsMessage({
       room: `projects/${projectId}`,
@@ -2308,11 +2285,11 @@ export async function updatePkgVersion(req: Request, res: Response) {
   }
 }
 
-function getFormattedStyleConfig(
-  opts: SetRequired<Partial<ExportOpts>, "targetEnv">
+async function getFormattedStyleConfig(
+  opts: SetRequired<Partial<ExportOpts>, "targetEnv">,
 ) {
   const sc = exportStyleConfig(opts);
-  const formattedRules = Prettier.format(sc.defaultStyleCssRules, {
+  const formattedRules = await Prettier.format(sc.defaultStyleCssRules, {
     parser: "css",
   });
   sc.defaultStyleCssRules = formattedRules;
@@ -2331,7 +2308,7 @@ export async function revertToVersion(req: Request, res: Response) {
     const mgr = userDbMgr(req);
     assert(
       (await mgr.getPkgByProjectId(projectId))?.id === pkgId,
-      () => `projectId doesn't match pkgId`
+      () => `projectId doesn't match pkgId`,
     );
 
     const latestRev = await mgr.getLatestProjectRev(projectId, { branchId });
@@ -2345,7 +2322,7 @@ export async function revertToVersion(req: Request, res: Response) {
     const data = bundler.bundle(
       projectDep.site,
       pkgVersion.id,
-      await getLastBundleVersion()
+      await getLastBundleVersion(),
     );
 
     const project = await mgr.getProjectById(projectId);
@@ -2387,10 +2364,10 @@ export async function revertToVersion(req: Request, res: Response) {
 
 export async function genStyleConfig(req: Request, res: Response) {
   res.json(
-    getFormattedStyleConfig({
+    await getFormattedStyleConfig({
       targetEnv: "codegen",
       stylesOpts: req.body,
-    })
+    }),
   );
 }
 
@@ -2408,11 +2385,11 @@ async function doResolveSync(
   versionRangeOrTag: string,
   componentIdOrNames: readonly string[] | undefined,
   recursive?: boolean,
-  maybeProjectApiToken?: string
+  maybeProjectApiToken?: string,
 ): Promise<VersionResolution> {
   const projectApiToken = await userMgr.validateOrGetProjectApiToken(
     projectId,
-    maybeProjectApiToken
+    maybeProjectApiToken,
   );
 
   // Currently, just supporting getting the "latest" for branches
@@ -2426,7 +2403,7 @@ async function doResolveSync(
     await superMgr.tryGetPkgVersionByProjectVersionOrTag(
       bundler,
       projectId,
-      versionRangeOrTag
+      versionRangeOrTag,
     );
 
   const result: VersionResolution = {
@@ -2439,7 +2416,7 @@ async function doResolveSync(
     metaProjectApiToken: string,
     metaVersion: string,
     metaProjectName: string,
-    metaSite: Site
+    metaSite: Site,
   ) => {
     const meta: ProjectVersionMeta = {
       projectId: metaProjectId,
@@ -2456,12 +2433,12 @@ async function doResolveSync(
     for (const d of metaSite.projectDependencies) {
       const pkg = await superMgr.getPkgById(d.pkgId);
       const apiToken = await superMgr.validateOrGetProjectApiToken(
-        pkg.projectId
+        pkg.projectId,
       );
       depToVersion[pkg.projectId] = d.version;
       if (recursive) {
         result.dependencies.push(
-          await getMeta(pkg.projectId, apiToken, d.version, pkg.name, d.site)
+          await getMeta(pkg.projectId, apiToken, d.version, pkg.name, d.site),
         );
       }
     }
@@ -2472,7 +2449,7 @@ async function doResolveSync(
   // Add top-level project
   const project = await superMgr.getProjectById(projectId);
   result.projects.push(
-    await getMeta(projectId, projectApiToken, version, project.name, site)
+    await getMeta(projectId, projectApiToken, version, project.name, site),
   );
 
   // By default we return all components/icons
@@ -2485,7 +2462,7 @@ async function doResolveSync(
         (c) =>
           isPlasmicComponent(c) &&
           (componentIdOrNames.includes(c.uuid) ||
-            componentIdOrNames.includes(c.name))
+            componentIdOrNames.includes(c.name)),
       )
       .forEach((root) => {
         components.add(root);
@@ -2493,7 +2470,7 @@ async function doResolveSync(
       });
     const icons = extractUsedIconAssetsForComponents(
       site,
-      Array.from(components)
+      Array.from(components),
     );
     // Filter out non-referenced components/icons
     const allowedComponentIds = Array.from(components).map((c) => c.uuid);
@@ -2502,7 +2479,7 @@ async function doResolveSync(
       return {
         ...p,
         componentIds: p.componentIds.filter((c) =>
-          allowedComponentIds.includes(c)
+          allowedComponentIds.includes(c),
         ),
         iconIds: p.iconIds.filter((c) => allowedIconIds.includes(c)),
       };
@@ -2532,9 +2509,9 @@ export async function resolveSync(req: Request, res: Response) {
         p.versionRange,
         p.componentIdOrNames,
         recursive,
-        p.projectApiToken
-      )
-    )
+        p.projectApiToken,
+      ),
+    ),
   );
   const projects = metas.flatMap((m) => m.projects);
   const dependencies = metas.flatMap((m) => m.dependencies);
@@ -2565,7 +2542,7 @@ export async function genCode(req: Request, res: Response) {
       projectId: req.params.projectId,
     });
     throw new StaleCliError(
-      `Your version of @plasmicapp/cli is out of date.  Please upgrade to the latest version.`
+      `Your version of @plasmicapp/cli is out of date.  Please upgrade to the latest version.`,
     );
   }
   const platform =
@@ -2618,12 +2595,17 @@ export async function genCode(req: Request, res: Response) {
         : branchName
       : req.body.version;
 
+<<<<<<< HEAD
   logger().info(`Performing cli codegen for ${project.id}`);
   const pendingCodegen = withSpan("cli-codegen", async () =>
+=======
+  logger.info(`Performing cli codegen for ${project.id}`);
+  const { output, checksums } = await withSpan("cli-codegen", async () =>
+>>>>>>> upstream/master
     req.workerpool.exec("codegen", [
       {
         scheme,
-        connectionOptions: getConnection().options,
+        connectionOptions: getSerializableConnectionOptions(),
         projectId: project.id,
         exportOpts: exportOpts,
         componentIdOrNames: req.body.componentIdOrNames,
@@ -2631,7 +2613,7 @@ export async function genCode(req: Request, res: Response) {
         existingChecksums: req.body.checksums,
         indirect: !!req.body.indirect,
       },
-    ])
+    ]),
   );
   const { output, checksums } = await pendingCodegen.catch(
     logCodegenFailure("cli-codegen-project-failed", {
@@ -2652,7 +2634,7 @@ export async function genCode(req: Request, res: Response) {
       ...exportOpts,
       ...metadata,
     },
-    { sampleThreshold: 0.1 }
+    { sampleThreshold: 0.1 },
   );
   res.json({
     ...output,
@@ -2669,7 +2651,10 @@ export async function genCode(req: Request, res: Response) {
 
 export async function fmtCode(req: Request, res: Response) {
   res.json({
-    formatted: Prettier.format(req.body.code, { parser: req.body.parser }),
+    formatted: await Prettier.format(req.body.code, {
+      parser: req.body.parser,
+      trailingComma: "es5",
+    }),
   });
 }
 
@@ -2679,7 +2664,7 @@ export async function getProjectSyncMetadata(req: Request, res: Response) {
   const revision = req.body.revision;
   const projectSyncMetadata = await mgr.getProjectSyncMetadata(
     projectId,
-    revision
+    revision,
   );
   req.promLabels.projectId = projectId;
   res.json(projectSyncMetadata.data);
@@ -2687,7 +2672,7 @@ export async function getProjectSyncMetadata(req: Request, res: Response) {
 
 async function getLatestRevisionSynced(
   mgr: DbMgr,
-  projectId: string
+  projectId: string,
 ): Promise<number> {
   // Revision number starts from 1
   return (await mgr.tryGetLatestRevisionSynced(projectId))?.revision || 0;
@@ -2702,7 +2687,7 @@ export async function getProjectMeta(req: Request, res: Response) {
 
 async function makeProjectMeta(
   mgr: DbMgr,
-  projectId: string
+  projectId: string,
 ): Promise<ApiProjectMeta> {
   const project = await mgr.getProjectById(projectId);
   const pkg = await mgr.getPkgByProjectId(projectId);
@@ -2712,10 +2697,10 @@ async function makeProjectMeta(
   const allVersions = pkg ? await mgr.listPkgVersions(pkg.id) : [];
   const usersById = mkIdMap(
     await mgr.getUsersById(
-      uniq(withoutNils(allVersions.map((v) => v.createdById)))
-    )
+      uniq(allVersions.map((v) => v.createdById).filter(isNonNil)),
+    ),
   );
-  const branches = await mgr.listBranchesForProject(toOpaque(projectId));
+  const branches = await mgr.listBranchesForProject(toTagged(projectId));
   return {
     id: project.id,
     name: project.name,
@@ -2731,7 +2716,7 @@ async function makeProjectMeta(
       tags: v.tags,
     })),
     branches: branches.map((branch) =>
-      pick(branch, ["id", "name", "hostUrl", "status"])
+      pick(branch, ["id", "name", "hostUrl", "status"]),
     ),
   };
 }
@@ -2744,7 +2729,7 @@ export async function updateProjectMeta(req: Request, res: Response) {
     "name",
     "hostUrl",
     "workspaceId",
-    "uiConfig"
+    "uiConfig",
   );
   await mgr.updateProject({
     id: projectId,
@@ -2764,13 +2749,13 @@ export async function updateProjectData(req: Request, res: Response) {
 
     if (excludedProjectIds.includes(projectId)) {
       throw new BadRequestError(
-        "This project is blocked from making updates. Please contact support."
+        "This project is blocked from making updates. Please contact support.",
       );
     }
 
     const data = req.body as UpdateProjectReq;
     const branchId = data.branchId
-      ? toOpaque<string, "BranchId">(data.branchId)
+      ? toTagged<string, "BranchId">(data.branchId)
       : undefined;
 
     const latestRev = await dbMgr.getLatestProjectRev(
@@ -2779,7 +2764,7 @@ export async function updateProjectData(req: Request, res: Response) {
         ? {
             branchId,
           }
-        : undefined
+        : undefined,
     );
 
     const writeApiSizeLimit = req.devflags.writeApiSizeLimit;
@@ -2787,7 +2772,7 @@ export async function updateProjectData(req: Request, res: Response) {
     const incomingSize = JSON.stringify(data).length;
     if (oldBundleSize + incomingSize > writeApiSizeLimit) {
       throw new BadRequestError(
-        "Project data size exceeds the limit. Please contact support."
+        "Project data size exceeds the limit. Please contact support.",
       );
     }
 
@@ -2796,7 +2781,7 @@ export async function updateProjectData(req: Request, res: Response) {
     // Need to use superuser because our API token set probably only has access to leaf project and not dependencies
     const site = ensureKnownSite(
       (await unbundleSite(bundler, oldBundle, suMgr, latestRev))
-        .siteOrProjectDep
+        .siteOrProjectDep,
     );
 
     const warnings: { message: string }[] = [];
@@ -2815,7 +2800,7 @@ export async function updateProjectData(req: Request, res: Response) {
 
     const upsertComponent = (
       compReq: NewComponentReq,
-      allowUpdate: boolean
+      allowUpdate: boolean,
     ) => {
       const tplMgr = new TplMgr({ site });
 
@@ -2824,11 +2809,11 @@ export async function updateProjectData(req: Request, res: Response) {
         (c) =>
           toClassName(c.name) === maybe(compReq.name, toClassName) ||
           (compReq.path && c.pageMeta?.path === compReq.path) ||
-          (compReq.byUuid && c.uuid === compReq.byUuid)
+          (compReq.byUuid && c.uuid === compReq.byUuid),
       );
       if (existing && !allowUpdate) {
         throw new BadRequestError(
-          `Attempted to insert a new component called ${compReq.name} and path ${compReq.path} when an existing component with the same name or path already exists`
+          `Attempted to insert a new component called ${compReq.name} and path ${compReq.path} when an existing component with the same name or path already exists`,
         );
       }
 
@@ -2844,7 +2829,7 @@ export async function updateProjectData(req: Request, res: Response) {
           const srcComponent = strictFind(site.components, (c) =>
             "uuid" in cloneFrom
               ? c.uuid === cloneFrom.uuid
-              : c.name === cloneFrom.name
+              : c.name === cloneFrom.name,
           );
           ({ component } = tplMgr.cloneComponent(srcComponent, name, true));
         } else {
@@ -2889,6 +2874,20 @@ export async function updateProjectData(req: Request, res: Response) {
         tplMgr.ensureSubtreeCorrectlyNamed(component, component.tplTree);
       }
 
+<<<<<<< HEAD
+=======
+      const { tpl, warnings: componentWarnings } = maybeError.value;
+      componentWarnings.forEach((err) =>
+        warnings.push({
+          message:
+            err.message + (err.description ? "\n" + err.description : ""),
+        }),
+      );
+
+      component.tplTree = tpl;
+      tplMgr.ensureSubtreeCorrectlyNamed(component, component.tplTree);
+
+>>>>>>> upstream/master
       if (!allowUpdate) {
         result.newComponents.push({
           uuid: component.uuid,
@@ -2900,7 +2899,7 @@ export async function updateProjectData(req: Request, res: Response) {
 
     if (data.newComponents && data.newComponents.length > 0) {
       const components = data.newComponents.map((c) => c.name).join(", ");
-      logger().info(`Update project data: Creating components ${components}`);
+      logger.info(`Update project data: Creating components ${components}`);
       data.newComponents.forEach((c) => {
         upsertComponent(c, false);
       });
@@ -2908,7 +2907,7 @@ export async function updateProjectData(req: Request, res: Response) {
 
     if (data.updateComponents && data.updateComponents.length > 0) {
       const components = data.updateComponents.map((c) => c.name).join(", ");
-      logger().info(`Update project data: Updating components ${components}`);
+      logger.info(`Update project data: Updating components ${components}`);
       data.updateComponents.forEach((c) => {
         upsertComponent(c, true);
       });
@@ -2916,11 +2915,11 @@ export async function updateProjectData(req: Request, res: Response) {
 
     if (data.tokens && data.tokens.length > 0) {
       const tokens = data.tokens.map((c) => c.name).join(", ");
-      logger().info(`Update project data: Updating tokens ${tokens}`);
+      logger.info(`Update project data: Updating tokens ${tokens}`);
       addOrUpsertTokens(site, data.tokens);
     } else {
-      logger().info(
-        `Update project data: no tokens to update (body.tokens = ${data.tokens})`
+      logger.info(
+        `Update project data: no tokens to update (body.tokens = ${data.tokens})`,
       );
     }
 
@@ -2937,7 +2936,7 @@ export async function updateProjectData(req: Request, res: Response) {
         {
           id: req.params.projectId,
         },
-        true /* regenerateSecretApiToken */
+        true /* regenerateSecretApiToken */,
       );
       result.regeneratedSecretApiToken = project.secretApiToken ?? undefined;
     }
@@ -2946,7 +2945,7 @@ export async function updateProjectData(req: Request, res: Response) {
 
     assert(
       isExpectedBundleVersion(newBundle, await getLastBundleVersion()),
-      "Unexpected bundle version " + newBundle.version
+      "Unexpected bundle version " + newBundle.version,
     );
     checkExistingReferences(newBundle);
     checkBundleFields(newBundle);
@@ -2976,19 +2975,19 @@ export async function updateProjectData(req: Request, res: Response) {
   });
 
   if (commit.warnings.length > 0) {
-    logger().warn(
+    logger.warn(
       `Update project data - Warnings ${JSON.stringify(
         commit.warnings,
         undefined,
-        2
-      )}`
+        2,
+      )}`,
     );
   }
 
   res.json(
     commit.warnings.length > 0
       ? { warnings: commit.warnings, result: commit.result }
-      : { result: commit.result }
+      : { result: commit.result },
   );
 
   // Broadcast to the new project revision to all listeners
@@ -3004,7 +3003,7 @@ export async function updateProjectData(req: Request, res: Response) {
 
 export async function listProjectVersionsWithoutData(
   req: Request,
-  res: Response
+  res: Response,
 ) {
   const mgr = userDbMgr(req);
   const projectId = req.params.projectId;

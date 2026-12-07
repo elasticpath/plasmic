@@ -1,5 +1,5 @@
 import { DeepMergeable, deepMerged } from "@/wab/commons/collections";
-import { toOpaque } from "@/wab/commons/types";
+import { toTagged } from "@/wab/commons/types";
 import {
   ApiBranch,
   ApiUser,
@@ -32,7 +32,7 @@ export function fullNameLastAbbreviated(user: ApiUser) {
 
 function firstLast(
   first: string | null | undefined,
-  last: string | null | undefined
+  last: string | null | undefined,
 ) {
   if (first && last) {
     return `${first} ${last}`;
@@ -60,7 +60,7 @@ export function getExtraData(user: ApiUser): UserExtraData {
 
 export function updateExtraDataJson(
   user: ApiUser,
-  updates: DeepMergeable<UserExtraData>
+  updates: DeepMergeable<UserExtraData>,
 ): { extraData: string } {
   const extraData = getExtraData(user);
   return {
@@ -71,27 +71,27 @@ export function updateExtraDataJson(
 export function parseProjectBranchId(spec: string): ProjectAndBranchId {
   const [projectId, branchId] = spec.split("@");
   return {
-    projectId: toOpaque(projectId),
-    branchId: branchId !== undefined ? toOpaque(branchId) : undefined,
+    projectId: toTagged(projectId),
+    branchId: branchId !== undefined ? toTagged(branchId) : undefined,
   };
 }
 
 export function showProjectBranchId(
   projectId: ProjectId,
-  branchId?: BranchId
+  branchId?: BranchId,
 ): string {
   return branchId ? `${projectId}@${branchId}` : `${projectId}`;
 }
 
 export function isMainBranchId(
-  maybeBranchId: BranchId | MainBranchId
+  maybeBranchId: BranchId | MainBranchId,
 ): maybeBranchId is MainBranchId {
   return maybeBranchId === MainBranchId;
 }
 
 export function validateBranchName(
   name: string,
-  allBranches: ApiBranch[]
+  allBranches: ApiBranch[],
 ): string | undefined {
   if (["main", "master"].includes(name)) {
     return `${name} is a reserved branch name`;

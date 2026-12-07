@@ -28,12 +28,7 @@ import {
   revertToDefaultSlotContents,
 } from "@/wab/shared/SlotUtils";
 import { $$$ } from "@/wab/shared/TplQuery";
-import {
-  asOne,
-  ensure,
-  ensureInstance,
-  filterMapTruthy,
-} from "@/wab/shared/common";
+import { asOne, ensure, ensureInstance, isTruthy } from "@/wab/shared/common";
 import {
   getAllowedWrapperComponents,
   isCodeComponent,
@@ -113,7 +108,7 @@ export function getContextMenuForFocusedTpl(viewCtx: ViewCtx) {
 export function makeTreeNodeMenu(
   viewCtx: ViewCtx,
   node: TplNode | SlotSelection,
-  onMenuClick?: () => void
+  onMenuClick?: () => void,
 ) {
   if (!viewCtx.studioCtx.viewCtxs.includes(viewCtx)) {
     // This viewCtx has already been removed, so don't bother
@@ -133,7 +128,7 @@ export function makeTreeNodeMenu(
 export function makeSlotSelectionMenu(
   viewCtx: ViewCtx,
   node: SlotSelection,
-  onMenuClick?: () => void
+  onMenuClick?: () => void,
 ) {
   const builder = new MenuBuilder();
 
@@ -144,14 +139,14 @@ export function makeSlotSelectionMenu(
   if (
     isAdminTeamEmail(
       viewCtx.appCtx.selfInfo?.email,
-      viewCtx.studioCtx.appCtx.appConfig
+      viewCtx.studioCtx.appCtx.appConfig,
     )
   ) {
     builder.genSection("Debug", (push) => {
       const dom = viewCtx.renderState.sel2dom(
         node,
         viewCtx.canvasCtx,
-        viewCtx.focusedCloneKey()
+        viewCtx.focusedCloneKey(),
       );
       push(
         <Menu.Item
@@ -165,7 +160,7 @@ export function makeSlotSelectionMenu(
           }}
         >
           Log to console
-        </Menu.Item>
+        </Menu.Item>,
       );
     });
   }
@@ -176,11 +171,11 @@ export function makeSlotSelectionMenu(
 function pushSlotSelectionMenu(
   viewCtx: ViewCtx,
   node: SlotSelection,
-  push: (x: React.ReactNode) => void
+  push: (x: React.ReactNode) => void,
 ) {
   const tpl = ensure(
     node.toTplSlotSelection().tpl,
-    "node to tpl slot selection must have a tpl"
+    "node to tpl slot selection must have a tpl",
   );
   const param = node.slotParam;
   const arg = viewCtx.variantTplMgr().getArg(tpl, param.variable);
@@ -193,7 +188,7 @@ function pushSlotSelectionMenu(
         }
       >
         Clear slot content
-      </Menu.Item>
+      </Menu.Item>,
     );
   }
 
@@ -211,7 +206,7 @@ function pushSlotSelectionMenu(
         }
       >
         Revert to default slot content
-      </Menu.Item>
+      </Menu.Item>,
     );
   }
 }
@@ -222,13 +217,13 @@ export function makeTplMenu(
   onMenuClick?: () => void,
   opts?: {
     fromTplTreePanel?: boolean;
-  }
+  },
 ) {
   if (isCodeComponentRoot(tpl) || isCodeComponentSlot(tpl)) {
     return null;
   }
 
-  const focusedTpls = filterMapTruthy(viewCtx.focusedTpls(), (t) => t);
+  const focusedTpls = viewCtx.focusedTpls().filter(isTruthy);
   const forMultipleTpls =
     focusedTpls.length > 1 && focusedTpls.some((ftpl) => ftpl === tpl);
   const tpls = forMultipleTpls ? focusedTpls : [tpl];
@@ -241,7 +236,7 @@ export function makeTplMenu(
   const studioCtx = viewCtx.studioCtx;
   const arena = ensure(
     studioCtx.currentArena,
-    "if you're making a tpl menu, you must be on an arena"
+    "if you're making a tpl menu, you must be on an arena",
   );
 
   const builder = new MenuBuilder();
@@ -273,7 +268,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("MOVE_HOME")}>
             Move to beginning of container
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
       push(
         <Menu.Item
@@ -283,7 +278,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("MOVE_LEFT")}>
             Move to previous position in container
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
       push(
         <Menu.Item
@@ -293,7 +288,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("MOVE_RIGHT")}>
             Move to next position in container
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
       push(
         <Menu.Item
@@ -303,7 +298,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("MOVE_END")}>
             Move to end of container
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     });
   }
@@ -311,7 +306,7 @@ export function makeTplMenu(
   builder.genSection("Edit", (pushEdit) => {
     if (
       tpls.every(
-        (_tpl) => isTplTag(_tpl) || isTplComponent(_tpl) || isTplSlot(tpl)
+        (_tpl) => isTplTag(_tpl) || isTplComponent(_tpl) || isTplSlot(tpl),
       ) &&
       areSiblings(tpls as TplNode[]) &&
       !isInsideRichText
@@ -319,12 +314,12 @@ export function makeTplMenu(
       const canWrapHStack = canInsertAlias(
         uiConfig,
         "hstack",
-        canInsertContext
+        canInsertContext,
       );
       const canWrapVStack = canInsertAlias(
         uiConfig,
         "vstack",
-        canInsertContext
+        canInsertContext,
       );
       if (canWrapHStack || canWrapVStack) {
         builder.genSub("Wrap in container...", (push3) => {
@@ -339,7 +334,7 @@ export function makeTplMenu(
                 <MenuItemContent shortcut={getComboForAction("WRAP_HSTACK")}>
                   {HORIZ_CONTAINER_CAP}
                 </MenuItemContent>
-              </Menu.Item>
+              </Menu.Item>,
             );
           }
           if (canWrapVStack) {
@@ -355,7 +350,7 @@ export function makeTplMenu(
                 <MenuItemContent shortcut={getComboForAction("WRAP_VSTACK")}>
                   {VERT_CONTAINER_CAP}
                 </MenuItemContent>
-              </Menu.Item>
+              </Menu.Item>,
             );
           }
         });
@@ -367,7 +362,7 @@ export function makeTplMenu(
     if (
       hasWrappableComponents &&
       tpls.every(
-        (_tpl) => isTplTag(_tpl) || isTplComponent(_tpl) || isTplSlot(tpl)
+        (_tpl) => isTplTag(_tpl) || isTplComponent(_tpl) || isTplSlot(tpl),
       ) &&
       areSiblings(tpls as TplNode[]) &&
       !isInsideRichText
@@ -378,7 +373,7 @@ export function makeTplMenu(
           onClick={async () => await viewCtx.getViewOps().wrapInComponent(tpls)}
         >
           <MenuItemContent>Wrap in component</MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     }
 
@@ -417,7 +412,7 @@ export function makeTplMenu(
           >
             Ungroup
           </Tooltip>
-        </Menu.Item>
+        </Menu.Item>,
       );
     }
 
@@ -435,7 +430,7 @@ export function makeTplMenu(
               viewCtx.change(() => {
                 const valNode = tryGetValNode();
                 if (!valNode) {
-                  notification.warn({
+                  notification.warning({
                     message:
                       "Cannot edit component in place when the component instance is invisible",
                   });
@@ -443,7 +438,7 @@ export function makeTplMenu(
                 }
                 viewCtx.enterComponentCtxForVal(
                   ensureInstance(valNode, ValComponent),
-                  "menu"
+                  "menu",
                 );
               })
             }
@@ -451,7 +446,7 @@ export function makeTplMenu(
             <MenuItemContent shortcut={getComboForAction("ENTER_EDIT")}>
               Edit component <strong>{tpl.component.name}</strong> in place
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
 
         if (isMixedArena(arena) && !contentEditorMode) {
@@ -462,14 +457,14 @@ export function makeTplMenu(
                 viewCtx.change(() =>
                   viewCtx.studioCtx
                     .siteOps()
-                    .createNewFrameForMixedArena(tpl.component)
+                    .createNewFrameForMixedArena(tpl.component),
                 )
               }
             >
               <MenuItemContent shortcut={getComboForAction("ENTER_EDIT_FRAME")}>
                 Edit component in new {FRAME_CAP}
               </MenuItemContent>
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
 
@@ -488,7 +483,7 @@ export function makeTplMenu(
             >
               Go to component <strong>{tpl.component.name}</strong>
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
       } else {
         const dep = viewCtx.tplMgr().findProjectDepOwner(tpl.component);
@@ -506,12 +501,12 @@ export function makeTplMenu(
                     branchRevision: undefined,
                     arenaType: "component",
                     arenaUuidOrNameOrPath: tpl.component.uuid,
-                  })
+                  }),
                 );
               }}
             >
               Open component <strong>{tpl.component.name}</strong> in new tab
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
       }
@@ -535,26 +530,24 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("TOGGLE_AUTOLAYOUT")}>
             Change to {getContainerTypeName(nextAutoLayoutType)}
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
 
-      if (
-        !(
-          positionType === PositionLayoutType.fixed ||
-          positionType === PositionLayoutType.sticky
-        )
-      ) {
+      if (!(
+        positionType === PositionLayoutType.fixed ||
+        positionType === PositionLayoutType.sticky
+      )) {
         pushEdit(
           <Menu.Item
             key="CONVERT_TO_RCOLUMNS"
             onClick={() =>
               viewCtx.change(() =>
-                viewCtx.getViewOps().convertToResponsiveColumns(tpl)
+                viewCtx.getViewOps().convertToResponsiveColumns(tpl),
               )
             }
           >
             <MenuItemContent>Convert to Responsive Columns</MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
       }
     }
@@ -575,7 +568,7 @@ export function makeTplMenu(
             <MenuItemContent shortcut={getComboForAction("AUTOSIZE")}>
               Auto-size
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
       }
     }
@@ -597,7 +590,7 @@ export function makeTplMenu(
               }}
             >
               <MenuItemContent>{getVisibilityLabel(choice)}</MenuItemContent>
-            </Menu.Item>
+            </Menu.Item>,
           );
         });
         const vs = viewCtx.variantTplMgr().tryGetTargetVariantSetting(tpl);
@@ -614,13 +607,13 @@ export function makeTplMenu(
                         .variantTplMgr()
                         .getTargetVariantComboForNode(tpl, {
                           forVisibility: true,
-                        })
-                    )
+                        }),
+                    ),
                   )
                 }
               >
                 <MenuItemContent>Unset</MenuItemContent>
-              </Menu.Item>
+              </Menu.Item>,
             );
           });
         }
@@ -643,7 +636,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("CONVERT_LINK")}>
             Convert to a link
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     }
   });
@@ -662,7 +655,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("EXTRACT_COMPONENT")}>
             Create component
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     });
   }
@@ -689,7 +682,7 @@ export function makeTplMenu(
               <LabelWithDetailedTooltip tooltip={<SlotsTooltip />}>
                 Convert to a slot target
               </LabelWithDetailedTooltip>
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
 
@@ -704,10 +697,10 @@ export function makeTplMenu(
               }}
             >
               <MenuItemContent>De-slot</MenuItemContent>
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
-      }
+      },
     );
   }
 
@@ -720,12 +713,12 @@ export function makeTplMenu(
               key="convert-to-image-container"
               onClick={() =>
                 viewCtx.change(() =>
-                  viewCtx.getViewOps().convertPictureToContainer(tpl)
+                  viewCtx.getViewOps().convertPictureToContainer(tpl),
                 )
               }
             >
               A container with this background image
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
 
@@ -735,12 +728,12 @@ export function makeTplMenu(
               key="make-container"
               onClick={() =>
                 viewCtx.change(() =>
-                  viewCtx.getViewOps().convertTextBlockToContainer(tpl, true)
+                  viewCtx.getViewOps().convertTextBlockToContainer(tpl, true),
                 )
               }
             >
               A container with this text
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
       });
@@ -763,7 +756,7 @@ export function makeTplMenu(
               }
             >
               Copy image as background
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
         push2(
@@ -772,14 +765,14 @@ export function makeTplMenu(
             onClick={async () =>
               viewCtx.studioCtx.copy(
                 WritableClipboard.fromNavigatorClipboard(),
-                viewCtx
+                viewCtx,
               )
             }
           >
             <MenuItemContent shortcut={getComboForAction("COPY")}>
               Copy
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
         if (tpl.parent) {
           push2(
@@ -788,14 +781,14 @@ export function makeTplMenu(
               onClick={async () =>
                 viewCtx.studioCtx.cut(
                   WritableClipboard.fromNavigatorClipboard(),
-                  viewCtx
+                  viewCtx,
                 )
               }
             >
               <MenuItemContent shortcut={getComboForAction("CUT")}>
                 Cut
               </MenuItemContent>
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
         push2(
@@ -809,7 +802,7 @@ export function makeTplMenu(
             <MenuItemContent shortcut={getComboForAction("PASTE")}>
               Paste
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
         push2(
           <Menu.Item
@@ -821,7 +814,7 @@ export function makeTplMenu(
             <MenuItemContent shortcut={getComboForAction("PASTE_AS_SIBLING")}>
               Paste as sibling
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
         push2(
           <Menu.Item
@@ -833,7 +826,7 @@ export function makeTplMenu(
             <MenuItemContent shortcut={getComboForAction("COPY_ELEMENT_STYLE")}>
               Copy style
             </MenuItemContent>
-          </Menu.Item>
+          </Menu.Item>,
         );
       });
       builder.genSub("Paste...", (push2) => {
@@ -852,12 +845,12 @@ export function makeTplMenu(
                     .getPasteStylePropsFromClipboard(tpl, ["background"]);
 
                   viewCtx.change(() =>
-                    viewCtx.getViewOps().pasteStyleClip(styleProps)
+                    viewCtx.getViewOps().pasteStyleClip(styleProps),
                   );
                 }}
               >
                 Paste background image
-              </Menu.Item>
+              </Menu.Item>,
             );
           }
           push2(
@@ -868,7 +861,7 @@ export function makeTplMenu(
                   .getViewOps()
                   .getPasteStylePropsFromClipboard(tpl);
                 viewCtx.change(() =>
-                  viewCtx.getViewOps().pasteStyleClip(styleProps)
+                  viewCtx.getViewOps().pasteStyleClip(styleProps),
                 );
               }}
             >
@@ -877,7 +870,7 @@ export function makeTplMenu(
               >
                 Paste style
               </MenuItemContent>
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
       });
@@ -898,7 +891,7 @@ export function makeTplMenu(
       </>,
       (push) => {
         pushSlotSelectionMenu(viewCtx, slotSelection, push);
-      }
+      },
     );
   }
 
@@ -926,7 +919,7 @@ export function makeTplMenu(
           >
             Rename
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     }
   });
@@ -947,7 +940,7 @@ export function makeTplMenu(
           <MenuItemContent shortcut={getComboForAction("DELETE")}>
             Delete
           </MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     });
   }
@@ -961,7 +954,7 @@ export function makeTplMenu(
         <MenuItemContent shortcut={getComboForAction("ZOOM_TO_SELECTION")}>
           Zoom to fit
         </MenuItemContent>
-      </Menu.Item>
+      </Menu.Item>,
     );
   });
 
@@ -973,7 +966,7 @@ export function makeTplMenu(
           onClick={() => commentsCtx.openNewCommentDialog(viewCtx, tpl)}
         >
           <MenuItemContent>Add comment</MenuItemContent>
-        </Menu.Item>
+        </Menu.Item>,
       );
     });
   }
@@ -981,13 +974,13 @@ export function makeTplMenu(
   if (
     isAdminTeamEmail(
       viewCtx.appCtx.selfInfo?.email,
-      viewCtx.studioCtx.appCtx.appConfig
+      viewCtx.studioCtx.appCtx.appConfig,
     )
   ) {
     builder.genSection("Debug", (push) => {
       const maybeVal = viewCtx.renderState.tpl2bestVal(
         tpl,
-        viewCtx.focusedCloneKey()
+        viewCtx.focusedCloneKey(),
       );
       const dom = maybeVal
         ? viewCtx.renderState.sel2dom(maybeVal, viewCtx.canvasCtx)
@@ -1005,7 +998,7 @@ export function makeTplMenu(
           }}
         >
           Log to console
-        </Menu.Item>
+        </Menu.Item>,
       );
     });
   }

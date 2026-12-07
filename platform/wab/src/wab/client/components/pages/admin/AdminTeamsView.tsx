@@ -1,14 +1,15 @@
 import { useNonAuthCtx } from "@/wab/client/app-ctx";
+import { PublicLink } from "@/wab/client/components/PublicLink";
+import { useAdminCtx } from "@/wab/client/components/pages/admin/AdminCtx";
+import { AdminUserSelect } from "@/wab/client/components/pages/admin/AdminUserSelect";
+import { AdminUserTable } from "@/wab/client/components/pages/admin/AdminUserTable";
 import {
   AutoInfo,
   smartRender,
 } from "@/wab/client/components/pages/admin/admin-util";
-import { useAdminCtx } from "@/wab/client/components/pages/admin/AdminCtx";
-import { AdminUserSelect } from "@/wab/client/components/pages/admin/AdminUserSelect";
-import { AdminUserTable } from "@/wab/client/components/pages/admin/AdminUserTable";
-import { PublicLink } from "@/wab/client/components/PublicLink";
 import { useAsyncStrict } from "@/wab/client/hooks/useAsyncStrict";
 import {
+  ApiCopilotCreditTransaction,
   ApiFeatureTier,
   ApiPermission,
   ApiTeam,
@@ -19,23 +20,39 @@ import {
   StripeSubscriptionId,
   TeamWhiteLabelInfo,
 } from "@/wab/shared/ApiSchema";
-import { notNil, uncheckedCast } from "@/wab/shared/common";
+import {
+  AddTeamCopilotCreditsRequest,
+  MAX_COPILOT_CREDITS_CHANGE,
+} from "@/wab/shared/api/admin";
+import { isValidMonthlyAllowance } from "@/wab/shared/billing/billing-util";
+import {
+  isNonNil,
+  mkUuid,
+  tryParseNumLit,
+  uncheckedCast,
+} from "@/wab/shared/common";
 import { DEVFLAGS } from "@/wab/shared/devflags";
 import {
   BASE_URL,
   PUBLIC_SUPPORT_CATEGORY_ID,
 } from "@/wab/shared/discourse/config";
+import { APP_ROUTES } from "@/wab/shared/route/app-routes";
+import {
+  formatDateMediumTimeShort,
+  toInstant,
+} from "@/wab/shared/utils/date-utils";
 import {
   Button,
   Card,
   Form,
   Input,
+  InputNumber,
   /* eslint-disable-next-line no-restricted-imports */
   Modal,
-  notification,
   Select,
   Table,
   Tabs,
+  notification,
 } from "antd";
 import React, { useMemo, useState } from "react";
 
@@ -115,7 +132,7 @@ function TeamLookupByUser() {
   const listTeams = useAsyncStrict(
     async () =>
       userId ? await nonAuthCtx.api.adminListTeams({ userId }) : undefined,
-    [nonAuthCtx, userId]
+    [nonAuthCtx, userId],
   );
 
   return (
@@ -140,7 +157,7 @@ function PayingTeamsView() {
             featureTierIds: listFeatureTiers.value.map((ft) => ft.id),
           })
         : undefined,
-    [nonAuthCtx, listFeatureTiers.value]
+    [nonAuthCtx, listFeatureTiers.value],
   );
 
   return (
@@ -303,6 +320,11 @@ function TeamDetail(props: TeamProps) {
             children: <Billing {...props} />,
           },
           {
+            key: "ai-credits",
+            label: "AI credits",
+            children: <TeamCopilotCredits {...props} />,
+          },
+          {
             key: "discourse",
             label: "Discourse",
             children: <TeamDiscourseInfo {...props} />,
@@ -336,7 +358,7 @@ function QuickLinks({ team }: TeamProps) {
       `https://dashboard.stripe.com/customers/${team.stripeCustomerId}`,
     team.stripeSubscriptionId &&
       `https://dashboard.stripe.com/subscriptions/${team.stripeSubscriptionId}`,
-  ].filter(notNil);
+  ].filter(isNonNil);
   return (
     <div className="flex-col gap-m">
       {links.map((link) => (
@@ -354,10 +376,7 @@ function Billing(props: TeamProps) {
       <div className="flex-row gap-m">
         {props.team.featureTier && (
           <>
-            <CheckStripeSubscription
-              {...props}
-              featureTier={props.team.featureTier}
-            />
+            <CheckStripeSubscription {...props} />
             <CancelTeamPlan {...props} featureTier={props.team.featureTier} />
           </>
         )}
@@ -368,25 +387,126 @@ function Billing(props: TeamProps) {
   );
 }
 
-function CheckStripeSubscription({
-  team,
-  featureTier,
-  refetch,
-}: TeamProps & { featureTier: ApiFeatureTier }) {
+const creditsFormat = new Intl.NumberFormat("en-US");
+
+function TeamCopilotCredits({ team }: TeamProps) {
+  const nonAuthCtx = useNonAuthCtx();
+  const [form] = Form.useForm<AddTeamCopilotCreditsRequest>();
+  const transactionId = React.useRef(mkUuid());
+  const [saving, setSaving] = React.useState(false);
+  const {
+    loading,
+    value: credits,
+    retry: refetch,
+  } = useAsyncStrict(
+    () => nonAuthCtx.api.getTeamCopilotCredits(team.id),
+    [nonAuthCtx, team.id],
+  );
+  return (
+    <div className="flex-col gap-m">
+      <div>
+        Extra AI credits left:{" "}
+        <strong>
+          {credits ? creditsFormat.format(credits.remaining) : "…"}
+        </strong>
+      </div>
+      {team.parentTeamId && !team.featureTierId && (
+        <div>
+          Shared with the{" "}
+          <PublicLink
+            href={APP_ROUTES.adminTeams.fill({ teamId: team.parentTeamId })}
+          >
+            parent organization
+          </PublicLink>
+          .
+        </div>
+      )}
+      <Form
+        form={form}
+        layout="inline"
+        onValuesChange={() => {
+          transactionId.current = mkUuid();
+        }}
+        onFinish={async (data) => {
+          setSaving(true);
+          try {
+            await nonAuthCtx.api.addTeamCopilotCredits(team.id, {
+              ...data,
+              id: transactionId.current,
+            });
+            notification.success({
+              message: `${data.credits > 0 ? "Added" : "Removed"} ${Math.abs(data.credits)} credits for ${team.name}`,
+            });
+            form.resetFields();
+            transactionId.current = mkUuid();
+            refetch();
+          } catch (err) {
+            notification.error({
+              message: "Could not change AI credits",
+              description: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Form.Item
+          name="credits"
+          label="Credits"
+          tooltip="Negative to remove credits"
+          rules={[{ required: true }]}
+        >
+          <InputNumber
+            min={-MAX_COPILOT_CREDITS_CHANGE}
+            max={MAX_COPILOT_CREDITS_CHANGE}
+          />
+        </Form.Item>
+        <Form.Item name="reason" label="Reason" rules={[{ required: true }]}>
+          <Input style={{ width: 320 }} />
+        </Form.Item>
+        <Button htmlType="submit" type="primary" loading={saving}>
+          Save
+        </Button>
+      </Form>
+      <Table<ApiCopilotCreditTransaction>
+        loading={loading}
+        rowKey="id"
+        dataSource={credits?.transactions}
+        pagination={false}
+        columns={[
+          {
+            title: "Date",
+            dataIndex: "createdAt",
+            render: (createdAt: string) =>
+              formatDateMediumTimeShort(toInstant(createdAt)),
+          },
+          {
+            title: "Type",
+            dataIndex: "type",
+            render: (type: ApiCopilotCreditTransaction["type"]) =>
+              type === "chat" ? "Chat" : "Admin",
+          },
+          { title: "Credits", dataIndex: "credits" },
+          { title: "Reason", dataIndex: "reason" },
+          { title: "By", dataIndex: "createdByEmail" },
+        ]}
+      />
+    </div>
+  );
+}
+
+function CheckStripeSubscription({ team, refetch }: TeamProps) {
   const nonAuthCtx = useNonAuthCtx();
   return (
     <Button
       onClick={async () => {
-        const res = await nonAuthCtx.api.getSubscription(team.id);
-        if (res.type === "success") {
-          notification.info({
-            message: `Organization ${team.name} on ${featureTier.name} plan has Stripe subscription status ${res.subscription.status}`,
-          });
-        } else {
-          notification.error({
-            message: `Organization ${team.name} does not have a subscription`,
-          });
-        }
+        const res = await nonAuthCtx.api.refreshSubscription(team.id);
+        notification.info({
+          message: `Organization ${team.name} has subscription status ${res.subscriptionStatus}`,
+          description:
+            res.pastDueLastDay &&
+            `Last day of Studio editing: ${res.pastDueLastDay}`,
+        });
         refetch();
       }}
     >
@@ -454,6 +574,10 @@ function TeamTierControls({ team }: TeamProps) {
     string | undefined
   >();
   const [seats, setSeats] = React.useState<number | undefined>();
+  const [changeFeatureTierName, setChangeFeatureTierName] = React.useState<
+    string | undefined
+  >();
+  const [changeSeats, setChangeSeats] = React.useState<number | undefined>();
   const [billingFrequency, setBillingFreq] = React.useState<
     BillingFrequency | undefined
   >();
@@ -464,6 +588,12 @@ function TeamTierControls({ team }: TeamProps) {
   const [stripeSubscriptionId, setStripeSubscriptionId] = React.useState<
     StripeSubscriptionId | undefined
   >();
+  const [monthlyAiCredits, setMonthlyAiCredits] = React.useState<
+    number | undefined
+  >();
+  const [monthlyCdnGb, setMonthlyCdnGb] = React.useState<number | undefined>();
+  const isEnterpriseTierSelected =
+    featureTierName?.toLowerCase().includes("enterprise") ?? false;
   return (
     <div>
       <h2>Modify team billing</h2>
@@ -504,10 +634,17 @@ function TeamTierControls({ team }: TeamProps) {
             includeLegacyTiers: true,
           });
           const tier = tiers.find(
-            (t) => t.name.toLowerCase() === featureTierName.toLowerCase()
+            (t) => t.name.toLowerCase() === featureTierName.toLowerCase(),
           );
           if (!tier) {
             return setError(`Cannot find a tier with name ${featureTierName}`);
+          }
+          if (isEnterpriseTierSelected) {
+            if (!isValidMonthlyAllowance(monthlyAiCredits)) {
+              return setError("Missing or invalid Monthly AI Credits");
+            } else if (!isValidMonthlyAllowance(monthlyCdnGb)) {
+              return setError("Missing or invalid Monthly CDN GB");
+            }
           }
           await nonAuthCtx.api.upgradeTeamAsAdmin({
             teamId,
@@ -517,6 +654,7 @@ function TeamTierControls({ team }: TeamProps) {
             billingEmail,
             stripeCustomerId,
             stripeSubscriptionId,
+            ...(isEnterpriseTierSelected && { monthlyAiCredits, monthlyCdnGb }),
           });
           setError("");
           notification.info({
@@ -526,6 +664,7 @@ function TeamTierControls({ team }: TeamProps) {
       >
         <Select
           style={{ width: 120 }}
+          value={featureTierName}
           onChange={(v: string) => setFeatureTierName(v)}
         >
           {[
@@ -568,10 +707,32 @@ function TeamTierControls({ team }: TeamProps) {
           placeholder="Stripe Subscription Id"
           onChange={(e) =>
             setStripeSubscriptionId(
-              uncheckedCast<StripeSubscriptionId>(e.target.value)
+              uncheckedCast<StripeSubscriptionId>(e.target.value),
             )
           }
         />
+        {isEnterpriseTierSelected && (
+          <>
+            <Input
+              type={"number"}
+              min={0}
+              value={monthlyAiCredits ?? ""}
+              aria-label="Monthly AI credits"
+              addonBefore="Monthly AI credits"
+              onChange={(e) =>
+                setMonthlyAiCredits(tryParseNumLit(e.target.value))
+              }
+            />
+            <Input
+              type={"number"}
+              min={0}
+              value={monthlyCdnGb ?? ""}
+              aria-label="Monthly CDN GB"
+              addonBefore="Monthly CDN GB"
+              onChange={(e) => setMonthlyCdnGb(tryParseNumLit(e.target.value))}
+            />
+          </>
+        )}
         <Button htmlType={"submit"}>Upgrade team </Button>
       </Form>
 
@@ -587,23 +748,25 @@ function TeamTierControls({ team }: TeamProps) {
         onFinish={async () => {
           if (!teamId) {
             return setError("Missing Team ID");
-          } else if (!featureTierName) {
+          } else if (!changeFeatureTierName) {
             return setError("Missing Feature Tier");
-          } else if (!seats) {
+          } else if (!changeSeats) {
             return setError("Missing Seats");
           }
           const { tiers } = await nonAuthCtx.api.listCurrentFeatureTiers();
           const tier = tiers.find(
-            (t) => t.name.toLowerCase() === featureTierName.toLowerCase()
+            (t) => t.name.toLowerCase() === changeFeatureTierName.toLowerCase(),
           );
           if (!tier) {
-            return setError(`Cannot find a tier with name ${featureTierName}`);
+            return setError(
+              `Cannot find a tier with name ${changeFeatureTierName}`,
+            );
           }
           const result = await nonAuthCtx.api.changeSubscription({
             teamId,
             featureTierId: tier.id,
             billingFrequency: team.billingFrequency ?? "month",
-            seats,
+            seats: changeSeats,
           });
           if (result.type !== "success") {
             return setError("Error changing subscription");
@@ -616,7 +779,8 @@ function TeamTierControls({ team }: TeamProps) {
       >
         <Select
           style={{ width: 120 }}
-          onChange={(v: string) => setFeatureTierName(v)}
+          value={changeFeatureTierName}
+          onChange={(v: string) => setChangeFeatureTierName(v)}
         >
           {[
             ...DEVFLAGS.featureTierNames.slice(0, -1),
@@ -627,9 +791,9 @@ function TeamTierControls({ team }: TeamProps) {
         </Select>
         <Input
           type={"input"}
-          value={seats}
+          value={changeSeats}
           placeholder="Number of Seats"
-          onChange={(e) => setSeats(parseInt(e.target.value))}
+          onChange={(e) => setChangeSeats(parseInt(e.target.value))}
         />
         <Button htmlType={"submit"}>Change plan</Button>
       </Form>
@@ -649,6 +813,7 @@ function Misc(props: TeamProps) {
 
 function Members({ team, perms, refetch }: TeamProps) {
   const nonAuthCtx = useNonAuthCtx();
+  const { listUsers } = useAdminCtx();
 
   // Each permission should already have a user,
   // but need to check and make the types happy.
@@ -657,12 +822,16 @@ function Members({ team, perms, refetch }: TeamProps) {
       perms.filter((perm) => {
         return !!perm.user;
       }),
-    [perms]
+    [perms],
   ) as (ApiPermission & { user: ApiUser })[];
 
   return (
     <AdminUserTable<ApiPermission & { user: ApiUser }>
       items={items}
+      onUsersChanged={() => {
+        refetch();
+        listUsers.retry();
+      }}
       extraColumns={[
         {
           title: "Access Level",
@@ -686,7 +855,9 @@ function Members({ team, perms, refetch }: TeamProps) {
             return (
               <Button
                 onClick={async () => {
-                  await nonAuthCtx.api.changeTeamOwner(team.id, userId);
+                  await nonAuthCtx.api.changeTeamOwner(team.id, userId, {
+                    allowUnpaidTransfer: true,
+                  });
                   refetch();
                 }}
               >
@@ -747,9 +918,6 @@ function ConfigureSso({ team, refetch }: TeamProps) {
             ...existing,
             domain: existing.domains[0],
             config: JSON.stringify(existing.config, undefined, 2),
-            whitelabelConfig: existing.whitelabelConfig
-              ? JSON.stringify(existing.whitelabelConfig, undefined, 2)
-              : null,
           };
         }
 
@@ -768,9 +936,6 @@ function ConfigureSso({ team, refetch }: TeamProps) {
                   const data = {
                     ...event,
                     config: JSON.parse(event.config),
-                    whitelabelConfig: event.whitelabelConfig
-                      ? JSON.parse(event.whitelabelConfig)
-                      : null,
                   };
                   console.log("Submitting", data);
                   const sso = await nonAuthCtx.api.upsertSsoConfig(data);
@@ -803,9 +968,6 @@ function ConfigureSso({ team, refetch }: TeamProps) {
                 </Select>
               </Form.Item>
               <Form.Item name="config" label="Config">
-                <Input.TextArea autoSize={{ minRows: 4 }} className="code" />
-              </Form.Item>
-              <Form.Item name="whitelabelConfig" label="Whitelabel Config">
                 <Input.TextArea autoSize={{ minRows: 4 }} className="code" />
               </Form.Item>
               <Form.Item>
@@ -860,7 +1022,6 @@ function WhiteLabel(props: TeamProps) {
     <div className="flex-row gap-m">
       <UpdateWhiteLabelName {...props} />
       <UpdateWhiteLabelJwt {...props} />
-      <UpdateWhiteLabelTeamClientCredentials {...props} />
     </div>
   );
 }
@@ -890,7 +1051,7 @@ function UpdateWhiteLabelName({ team, refetch }: TeamProps) {
                   const updatedTeam =
                     await nonAuthCtx.api.updateTeamWhiteLabelName(
                       team.id,
-                      values.whiteLabelName
+                      values.whiteLabelName,
                     );
                   refetch();
                   Modal.destroyAll();
@@ -951,7 +1112,7 @@ function UpdateWhiteLabelJwt({ team, refetch }: TeamProps) {
                   console.log("New WhiteLabelInfo", whiteLabelInfo);
                   await nonAuthCtx.api.updateTeamWhiteLabelInfo(
                     team.id,
-                    whiteLabelInfo
+                    whiteLabelInfo,
                   );
                   refetch();
                   Modal.destroyAll();
@@ -980,73 +1141,6 @@ function UpdateWhiteLabelJwt({ team, refetch }: TeamProps) {
   );
 }
 
-function UpdateWhiteLabelTeamClientCredentials({ team, refetch }: TeamProps) {
-  const nonAuthCtx = useNonAuthCtx();
-  if (!team.whiteLabelName) {
-    return null;
-  }
-  return (
-    <Button
-      onClick={() => {
-        Modal.confirm({
-          title: "Update white label client credentials",
-          okButtonProps: { style: { display: "none" } },
-          content: (
-            <>
-              <h3>
-                Team "{team.name}" ({team.whiteLabelName})
-              </h3>
-              <Form
-                initialValues={team.whiteLabelInfo ?? undefined}
-                onFinish={async (event) => {
-                  const whiteLabelInfo: TeamWhiteLabelInfo = {
-                    apiClientCredentials: {
-                      ...event.apiClientCredentials,
-                    },
-                  };
-                  await nonAuthCtx.api.updateTeamWhiteLabelInfo(
-                    team.id,
-                    whiteLabelInfo
-                  );
-                  refetch();
-                  Modal.destroyAll();
-                  notification.success({ message: "Updated!" });
-                }}
-              >
-                <Form.Item
-                  name={["apiClientCredentials", "clientId"]}
-                  label="Client ID"
-                >
-                  <Input />
-                </Form.Item>
-                <Form.Item
-                  name={["apiClientCredentials", "issuer"]}
-                  label="Issuer"
-                >
-                  <Input />
-                </Form.Item>
-                <Form.Item
-                  name={["apiClientCredentials", "aud"]}
-                  label="Expected audience (aud)"
-                >
-                  <Input />
-                </Form.Item>
-                <Form.Item>
-                  <Button htmlType="submit" type="primary">
-                    Save
-                  </Button>
-                </Form.Item>
-              </Form>
-            </>
-          ),
-        });
-      }}
-    >
-      Update white label client credentials
-    </Button>
-  );
-}
-
 function TeamDiscourseInfo(props: TeamProps) {
   const nonAuthCtx = useNonAuthCtx();
   return (
@@ -1071,7 +1165,7 @@ function TeamDiscourseInfo(props: TeamProps) {
           <Button
             onClick={async () => {
               console.log(
-                `Sending support welcome email to members of team ${props.team.name}`
+                `Sending support welcome email to members of team ${props.team.name}`,
               );
               const { sent, failed } =
                 await nonAuthCtx.api.sendTeamSupportWelcomeEmail(props.team.id);
@@ -1145,7 +1239,7 @@ function TeamDiscourseInfoForm({
       initialValues={initialValues}
       onFinish={async (values) => {
         console.log(
-          `Syncing ${team.name} team's to Discourse slug=${values.slug} name=${values.name}`
+          `Syncing ${team.name} team's to Discourse slug=${values.slug} name=${values.name}`,
         );
         await nonAuthCtx.api.syncTeamDiscourseInfo(team.id, values);
         console.log(`Sync success`);
@@ -1191,7 +1285,7 @@ function TeamDiscourseInfoForm({
 function suggestSlug(team: ApiTeam) {
   // Get the part of the name before any punctuation
   const companyNameBeforePunctuation = team.name.split(
-    /[.,/#!$%^&*;:{}=\-_`~()]/
+    /[.,/#!$%^&*;:{}=\-_`~()]/,
   )[0];
   const slug = companyNameBeforePunctuation
     .replace(/[^\w\s]/gi, "") // Remove non-word characters

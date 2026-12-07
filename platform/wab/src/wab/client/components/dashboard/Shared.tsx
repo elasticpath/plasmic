@@ -8,7 +8,7 @@ import {
   PlasmicShared,
 } from "@/wab/client/plasmic/plasmic_kit_dashboard/PlasmicShared";
 import { ApiPermission, ApiResource } from "@/wab/shared/ApiSchema";
-import { filterMapTruthy } from "@/wab/shared/common";
+import { isTruthy } from "@/wab/shared/common";
 import {
   convertToTaggedResourceId,
   filterDirectResourcePerms,
@@ -30,17 +30,17 @@ function Shared_(props: SharedProps, ref: HTMLElementRefOf<"button">) {
 
   const directPerms = filterDirectResourcePerms(
     perms,
-    convertToTaggedResourceId(resource)
+    convertToTaggedResourceId(resource),
   );
   const directUsers = L.uniqBy(
-    filterMapTruthy(directPerms, (p) => p.user),
-    (u) => u.id
+    directPerms.map((p) => p.user).filter(isTruthy),
+    (u) => u.id,
   );
 
   const firstUsers = directUsers.slice(0, maxNumberOfAvatars - 1);
   const nextUser = directUsers.slice(
     maxNumberOfAvatars - 1,
-    maxNumberOfAvatars
+    maxNumberOfAvatars,
   )[0];
   const moreUsersCount = directUsers.length - firstUsers.length;
 
@@ -69,15 +69,15 @@ function Shared_(props: SharedProps, ref: HTMLElementRefOf<"button">) {
                 />,
               ]
             : moreUsersCount == 1
-            ? [
-                <Avatar
-                  key={nextUser.id}
-                  user={nextUser}
-                  size="small"
-                  className={styles.sharedAvatar}
-                />,
-              ]
-            : []),
+              ? [
+                  <Avatar
+                    key={nextUser.id}
+                    user={nextUser}
+                    size="small"
+                    className={styles.sharedAvatar}
+                  />,
+                ]
+              : []),
         ]}
         onClick={() => setModal(true)}
         {...rest}

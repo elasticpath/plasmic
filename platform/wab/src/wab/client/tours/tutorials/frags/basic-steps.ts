@@ -2,16 +2,14 @@ import {
   TutorialEvent,
   TutorialEventsType,
 } from "@/wab/client/tours/tutorials/tutorials-events";
-import {
-  addTextElement,
-  sleep,
-} from "@/wab/client/tours/tutorials/tutorials-helpers";
+import { addTextElement } from "@/wab/client/tours/tutorials/tutorials-helpers";
 import { STUDIO_ELEMENTS_TARGETS } from "@/wab/client/tours/tutorials/tutorials-targets";
 import {
   OnNextCtx,
   StudioTutorialStep,
   TutorialStepFunctionality,
 } from "@/wab/client/tours/tutorials/tutorials-types";
+import { delay } from "@/wab/shared/common";
 import { notification } from "antd";
 
 export function welcomeStepFunc({
@@ -87,7 +85,7 @@ export function addElementStepFunc({
         event.params.itemKey !== componentName &&
         event.params.itemSystemName !== componentName
       ) {
-        notification.warn({
+        notification.warning({
           message: "Wrong component inserted",
         });
         return false;
@@ -109,7 +107,7 @@ export const OPEN_ADD_DRAWER_STEP_FUNC: TutorialStepFunctionality<OnNextCtx> = {
   },
   waitFor: async (ctx: OnNextCtx) => {
     // Wait a bit for any layout shift to happen
-    await sleep(300);
+    await delay(300);
   },
   postStepFlags: {
     forceAddDrawerOpen: true,
