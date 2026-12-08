@@ -240,7 +240,7 @@ export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccoun
     name: "plasmic-commerce-ep-account-forgot-password-form-provider",
     displayName: "EP Account Forgot Password Form Provider",
     description:
-      "Starts password recovery for a username, then shows a confirmation that does not say whether the account exists. Wire a button to the Submit action. Does not set a new password, and does not publish the username. Recovery email delivery is owned by the host.",
+      "Starts password recovery for a username. Upstream HTTP 201, 202, and 404 become a confirmation. Upstream HTTP 400 and 422 become a fixed error, not that confirmation. The integration store verified for this feature returned 202 for both a known and a nonexistent username. Other stores are not guaranteed to do the same. Wire a button to the Submit action. Does not set a new password, and does not publish the username. Recovery email delivery is owned by the host.",
     props: {
       children: {
         type: "slot",

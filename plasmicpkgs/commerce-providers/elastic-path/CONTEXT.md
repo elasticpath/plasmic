@@ -184,8 +184,11 @@ A shopper asking Elastic Path to start a reset for a username.
 string to `/ep/account/password/recovery/request`. The shopper session is
 required. An account member is not. The server chooses the realm and password
 profile, checks `username_format` and `enable_one_time_password_token`, and
-requests a one-time password with purpose `reset_password`. The response is
-`{}` for an accepted request and for an unknown username. It does not redeem
+requests a one-time password with purpose `reset_password`. Upstream HTTP
+201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422
+become a fixed `upstream_error`, not that confirmation. The integration store
+verified for this feature returned 202 for both a known and a nonexistent
+username. Other stores are not guaranteed to do the same. It does not redeem
 the code or change the password. The host sends the recovery email.
 _Avoid_: password change, reset password, webhook
 

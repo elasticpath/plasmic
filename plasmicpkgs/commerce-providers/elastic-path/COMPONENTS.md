@@ -868,7 +868,7 @@ Example, inside the authenticated gate:
 
 These two components ask Elastic Path to start password recovery. They do not sign the shopper in, redeem a code, or set a new password. Sending the recovery email is the host's integration.
 
-The browser calls `identity.requestPasswordRecovery({ username })`, which posts to `/ep/account/password/recovery/request`. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not required. The confirmation is `{}` whether or not that username exists. The username is not published.
+The browser calls `identity.requestPasswordRecovery({ username })`, which posts to `/ep/account/password/recovery/request`. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not required. Upstream HTTP 201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed `upstream_error`, not that confirmation. The integration store verified for this feature returned 202 for both a known and a nonexistent username. Other stores are not guaranteed to do the same. The username is not published.
 
 ### EPAccountForgotPasswordFormProvider
 

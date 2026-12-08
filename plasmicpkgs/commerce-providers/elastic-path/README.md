@@ -802,10 +802,11 @@ Elastic Path may answer 201, including a one-time password in the body, or
 request is also `{}`: the profile was already loaded, and the OpenAPI spec's
 404 is a generic not-found with no unknown-user code. HTTP 400 and 422 stay
 `upstream_error`. The spec describes those as validation and constraint
-failures, not as an unknown account. Their bodies are discarded. If a store
-uses 400 or 422 for an unknown username, that status differs from the 202
-confirmation and can reveal that the account is missing. That behavior is not
-in the contract this package has.
+failures, not as an unknown account. Their bodies are discarded. The
+integration store verified for this feature returned 202 for both a known and
+a nonexistent username. Other stores are not guaranteed to do the same. If a
+store uses 400 or 422 for an unknown username, that status differs from the
+202 confirmation and can reveal that the account is missing.
 
 The refusals are fixed text. They do not include Elastic Path's error body,
 usernames, profile ids, or tokens:
@@ -821,17 +822,20 @@ usernames, profile ids, or tokens:
 
 The route allows 3 requests per 60 seconds per client IP, through better-auth's
 plugin `rateLimit`. Better Auth enables that limit when `NODE_ENV` is
-`production` and disables it in development. The default counters are in
-memory in the current process. They are not shared across instances or
-serverless invocations. A deployment with more than one instance needs a
-shared better-auth store, or a gateway limit, for the cap to hold. This
-package's `createEpAuth` does not yet accept that store.
+`production` and disables it in development. Better Auth's default rate limiter
+stores its counters in memory in the current process. A multi-instance or
+serverless deployment needs shared enforcement, because those counters are not
+shared across instances. `createEpAuth` does not expose Better Auth's shared
+rate-limit storage. Use a shared store configured outside this factory, or
+enforce the limit at the gateway.
 
 Behind a proxy, Better Auth reads `x-forwarded-for` only when
-`advanced.ipAddress.trustedProxies` lists the proxy. Otherwise a header with
-more than one address is ignored, and in production the limit falls back to
-one shared bucket for the route. `createEpAuth` does not yet accept
-`trustedProxies`. Set them on the proxy or the gateway until it does.
+`advanced.ipAddress.trustedProxies` lists the proxy. `createEpAuth` does not
+expose that trusted-proxy configuration. Without it, a header with more than
+one address may not identify the real client, and in production the limit falls
+back to one shared bucket for the route. The gateway must overwrite the
+forwarded-IP header with a single verified client address, or enforce its own
+rate limit.
 
 `POST /ep/account/roster` reads the same list later in the session. With no
 body it reads every page on the server and answers the whole list. With

@@ -6,8 +6,11 @@
 `POST /ep/account/password/recovery/request` ask Elastic Path to start a
 password reset for that username. The shopper session is required. An account
 member is not. The server uses the configured password profile, including a
-single discovered profile, and `username_format`. Success is `{}`. An unknown
-username gets the same confirmation. The one-time password is not returned.
+single discovered profile, and `username_format`. Upstream HTTP 201, 202, and
+404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed
+`upstream_error`, not that confirmation. The integration store verified for
+this feature returned 202 for both a known and a nonexistent username. Other
+stores are not guaranteed to do the same. The one-time password is not returned.
 This does not set a new password and does not send email. The host's
 integration delivers the recovery message. The route allows 3 requests per 60
 seconds per client IP while Better Auth rate limiting is enabled. Those
