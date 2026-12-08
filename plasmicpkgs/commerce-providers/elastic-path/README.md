@@ -771,10 +771,67 @@ usernames, or tokens:
 - `upstream_error` (502) — any other failure, including a verification
   response other than HTTP 400 or a matching 201.
 
-This is for password-profile accounts only. Password recovery and reset are
-not part of it. Serve the route over HTTPS. Rate-limit current-password
-verification at the gateway. This package does not rate-limit it, and
-better-auth's production request limit is not a substitute.
+This is for password-profile accounts only. Password recovery is a separate
+route, and reset is not part of either. Serve the route over HTTPS.
+Rate-limit current-password verification at the gateway. This package does
+not rate-limit it, and better-auth's production request limit is not a
+substitute.
+
+`POST /ep/account/password/recovery/request` takes `{ username }`. The
+username must be a non-empty string. Any other field is `invalid_input`.
+The route needs the shopper session from `/ep/anonymous` or a later sign-in.
+It does not need a signed-in account member. The server reads the
+authentication realm and the configured password profile. A realm with one
+profile is discovered. A realm with several profiles requires
+`passwordProfileId` on `createEpAuth`. The browser cannot choose either.
+
+The profile's `username_format` is applied before any recovery request.
+`email` requires an email address. `any` accepts any non-empty username.
+`enable_one_time_password_token` must be `true`. This package does not turn
+that setting on.
+
+The server then posts to Elastic Path
+`/v2/authentication-realms/{realmId}/password-profiles/{profileId}/one-time-password-token-request`
+with `purpose` `reset_password`. Success is `{}`. The shopper session is
+unchanged. This call only asks Elastic Path to start recovery. It does not
+redeem a code, set a password, or send email. Delivering the recovery message
+is the host's integration, tracked separately.
+
+Elastic Path may answer 201, including a one-time password in the body, or
+202. Both are discarded. The browser receives `{}` either way. A 404 on that
+request is also `{}`: the profile was already loaded, and the OpenAPI spec's
+404 is a generic not-found with no unknown-user code. HTTP 400 and 422 stay
+`upstream_error`. The spec describes those as validation and constraint
+failures, not as an unknown account. Their bodies are discarded. If a store
+uses 400 or 422 for an unknown username, that status differs from the 202
+confirmation and can reveal that the account is missing. That behavior is not
+in the contract this package has.
+
+The refusals are fixed text. They do not include Elastic Path's error body,
+usernames, profile ids, or tokens:
+
+- `invalid_input` (400) — the body is not exactly one nonempty `username`, or
+  the username does not match `username_format: "email"`.
+- `no_session` (401) — there is no shopper session.
+- `password_profile_unavailable` (502) — the profile cannot be resolved, the
+  configured profile is missing, one-time passwords are not enabled, or
+  `username_format` is missing.
+- `upstream_error` (502) — the realm cannot be read, or the one-time-password
+  request fails with anything other than 201, 202, or 404.
+
+The route allows 3 requests per 60 seconds per client IP, through better-auth's
+plugin `rateLimit`. Better Auth enables that limit when `NODE_ENV` is
+`production` and disables it in development. The default counters are in
+memory in the current process. They are not shared across instances or
+serverless invocations. A deployment with more than one instance needs a
+shared better-auth store, or a gateway limit, for the cap to hold. This
+package's `createEpAuth` does not yet accept that store.
+
+Behind a proxy, Better Auth reads `x-forwarded-for` only when
+`advanced.ipAddress.trustedProxies` lists the proxy. Otherwise a header with
+more than one address is ignored, and in production the limit falls back to
+one shared bucket for the route. `createEpAuth` does not yet accept
+`trustedProxies`. Set them on the proxy or the gateway until it does.
 
 `POST /ep/account/roster` reads the same list later in the session. With no
 body it reads every page on the server and answers the whole list. With

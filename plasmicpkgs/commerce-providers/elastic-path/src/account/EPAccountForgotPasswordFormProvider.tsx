@@ -1,0 +1,295 @@
+/**
+ * EPAccountForgotPasswordFormProvider — asks Elastic Path to start password recovery.
+ *
+ * Owns the username and calls `useEpIdentity().requestPasswordRecovery`.
+ * It does not redeem a code or set a new password.
+ */
+
+import { DataProvider, usePlasmicCanvasContext } from "@plasmicapp/host";
+import registerComponent, {
+  CodeComponentMeta,
+} from "@plasmicapp/host/registerComponent";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { epIdentityErrorCode } from "../identity/client";
+import { useEpIdentity } from "../identity/useEpIdentity";
+import { Registerable } from "../registerable";
+import { useCanvasPreviewState } from "../utils/canvas-preview-state";
+
+export type AccountForgotPasswordFormStatus =
+  | "idle"
+  | "submitting"
+  | "submitted"
+  | "error";
+
+export type AccountForgotPasswordPreviewState =
+  | "auto"
+  | "idle"
+  | "submitting"
+  | "submitted"
+  | "error"
+  | "invalid";
+
+export interface AccountForgotPasswordFormError {
+  code: string;
+  message: string;
+}
+
+export interface AccountForgotPasswordFormData {
+  status: AccountForgotPasswordFormStatus;
+  isSubmitting: boolean;
+  error: AccountForgotPasswordFormError | null;
+}
+
+export interface AccountForgotPasswordFormContextValue {
+  username: string;
+  fieldError: string | null;
+  status: AccountForgotPasswordFormStatus;
+  error: AccountForgotPasswordFormError | null;
+  setUsername(value: string): void;
+  submit(): Promise<void>;
+}
+
+const NOOP_FORM: AccountForgotPasswordFormContextValue = {
+  username: "",
+  fieldError: null,
+  status: "idle",
+  error: null,
+  setUsername: () => {},
+  submit: async () => {},
+};
+
+export const AccountForgotPasswordFormContext =
+  React.createContext<AccountForgotPasswordFormContextValue>(NOOP_FORM);
+
+export function useAccountForgotPasswordForm(): AccountForgotPasswordFormContextValue {
+  return useContext(AccountForgotPasswordFormContext);
+}
+
+interface EPAccountForgotPasswordFormProviderProps {
+  children?: React.ReactNode;
+  className?: string;
+  previewState?: AccountForgotPasswordPreviewState;
+}
+
+interface EPAccountForgotPasswordFormProviderActions {
+  submit(): Promise<void>;
+}
+
+const REQUIRED = "This field is required";
+const REQUIRED_FORM = "Please complete the required fields.";
+const RECOVERY_FAILED =
+  "Password recovery could not be started. Please try again.";
+const PREVIEW_ERROR: AccountForgotPasswordFormError = {
+  code: "upstream_error",
+  message: RECOVERY_FAILED,
+};
+const PREVIEW_INVALID: AccountForgotPasswordFormError = {
+  code: "invalid_input",
+  message: "Enter a valid username.",
+};
+
+function failure(err: unknown): AccountForgotPasswordFormError {
+  return {
+    code: epIdentityErrorCode(err) ?? "upstream_error",
+    message: err instanceof Error && err.message ? err.message : RECOVERY_FAILED,
+  };
+}
+
+export const EPAccountForgotPasswordFormProvider = React.forwardRef<
+  EPAccountForgotPasswordFormProviderActions,
+  EPAccountForgotPasswordFormProviderProps
+>(function EPAccountForgotPasswordFormProvider(props, ref) {
+  const { children, className, previewState } = props;
+  const inEditor = !!usePlasmicCanvasContext();
+  const preview = useCanvasPreviewState(previewState);
+  const identity = useEpIdentity();
+  const [username, setUsernameState] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [status, setStatus] = useState<AccountForgotPasswordFormStatus>("idle");
+  const [error, setError] = useState<AccountForgotPasswordFormError | null>(
+    null
+  );
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const confirmedUsernameRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const setUsername = useCallback((value: string) => {
+    setUsernameState(value);
+    setFieldError(null);
+    if (
+      confirmedUsernameRef.current !== null &&
+      value.trim() !== confirmedUsernameRef.current
+    ) {
+      confirmedUsernameRef.current = null;
+      setStatus("idle");
+      setError(null);
+    }
+  }, []);
+
+  const submit = useCallback(async () => {
+    if (inEditor) return;
+    if (submittingRef.current) return;
+    const trimmed = username.trim();
+    if (trimmed.length === 0) {
+      setFieldError(REQUIRED);
+      setStatus("error");
+      setError({ code: "invalid_input", message: REQUIRED_FORM });
+      return;
+    }
+    if (confirmedUsernameRef.current === trimmed) return;
+
+    submittingRef.current = true;
+    setStatus("submitting");
+    setError(null);
+    setFieldError(null);
+    try {
+      await identity.requestPasswordRecovery({ username: trimmed });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setStatus("error");
+      setError(failure(err));
+      submittingRef.current = false;
+      return;
+    }
+    if (!mountedRef.current) return;
+    confirmedUsernameRef.current = trimmed;
+    setStatus("submitted");
+    setError(null);
+    submittingRef.current = false;
+  }, [inEditor, username, identity]);
+
+  useImperativeHandle(ref, () => ({ submit }), [submit]);
+
+  const canvasPreview = inEditor && preview !== "auto" && preview !== "idle";
+  const publishedStatus: AccountForgotPasswordFormStatus = canvasPreview
+    ? preview === "submitting"
+      ? "submitting"
+      : preview === "submitted"
+        ? "submitted"
+        : "error"
+    : status;
+  const publishedError = canvasPreview
+    ? preview === "error"
+      ? PREVIEW_ERROR
+      : preview === "invalid"
+        ? PREVIEW_INVALID
+        : null
+    : error;
+  const publishedFieldError =
+    canvasPreview && preview === "invalid" ? PREVIEW_INVALID.message : fieldError;
+
+  const form = React.useMemo<AccountForgotPasswordFormContextValue>(
+    () => ({
+      username,
+      fieldError: publishedFieldError,
+      status: publishedStatus,
+      error: publishedError,
+      setUsername,
+      submit,
+    }),
+    [
+      username,
+      publishedFieldError,
+      publishedStatus,
+      publishedError,
+      setUsername,
+      submit,
+    ]
+  );
+
+  const accountForgotPasswordFormData =
+    React.useMemo<AccountForgotPasswordFormData>(
+      () => ({
+        status: publishedStatus,
+        isSubmitting: publishedStatus === "submitting",
+        error: publishedError,
+      }),
+      [publishedStatus, publishedError]
+    );
+
+  return (
+    <AccountForgotPasswordFormContext.Provider value={form}>
+      <DataProvider
+        name="accountForgotPasswordFormData"
+        data={accountForgotPasswordFormData}
+      >
+        <div className={className} data-ep-account-forgot-password-form="">
+          {children}
+        </div>
+      </DataProvider>
+    </AccountForgotPasswordFormContext.Provider>
+  );
+});
+
+export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccountForgotPasswordFormProviderProps> =
+  {
+    name: "plasmic-commerce-ep-account-forgot-password-form-provider",
+    displayName: "EP Account Forgot Password Form Provider",
+    description:
+      "Starts password recovery for a username, then shows a confirmation that does not say whether the account exists. Wire a button to the Submit action. Does not set a new password, and does not publish the username. Recovery email delivery is owned by the host.",
+    props: {
+      children: {
+        type: "slot",
+        defaultValue: [
+          {
+            type: "component",
+            name: "plasmic-commerce-ep-account-forgot-password-field",
+          },
+        ],
+      },
+      previewState: {
+        type: "choice",
+        options: [
+          { label: "Auto", value: "auto" },
+          { label: "Idle", value: "idle" },
+          { label: "Submitting", value: "submitting" },
+          { label: "Submitted", value: "submitted" },
+          { label: "Error", value: "error" },
+          { label: "Invalid username", value: "invalid" },
+        ],
+        defaultValue: "auto",
+        displayName: "Preview State",
+        advanced: true,
+        description:
+          "Studio only. Auto and idle follow the form. The other values force that status on the canvas, with a fixed safe message for Error and Invalid username. The canvas does not request password recovery. Published pages ignore this.",
+      },
+    },
+    providesData: true,
+    importPath: "@elasticpath/plasmic-ep-commerce-elastic-path",
+    importName: "EPAccountForgotPasswordFormProvider",
+    parentComponentName: "plasmic-commerce-ep-account-provider",
+    refActions: {
+      submit: {
+        displayName: "Submit",
+        description:
+          "Request password recovery for the username. No-op in the Studio canvas, while a request is already in progress, and again for a username that was just confirmed.",
+        argTypes: [],
+      },
+    },
+  };
+
+export function registerEPAccountForgotPasswordFormProvider(
+  loader?: Registerable,
+  customMeta?: CodeComponentMeta<EPAccountForgotPasswordFormProviderProps>
+) {
+  const doRegisterComponent: typeof registerComponent = (...args) =>
+    loader ? loader.registerComponent(...args) : registerComponent(...args);
+  doRegisterComponent(
+    EPAccountForgotPasswordFormProvider,
+    customMeta ?? epAccountForgotPasswordFormProviderMeta
+  );
+}

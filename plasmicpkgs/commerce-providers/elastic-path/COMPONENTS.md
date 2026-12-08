@@ -861,3 +861,48 @@ Example, inside the authenticated gate:
 2. Three fields, named `currentPassword`, `newPassword`, and `confirmPassword`.
 3. A native button whose click action is that provider's Submit action.
 4. Native text bound to `$ctx.accountChangePasswordFormData.error?.message`. Bind `$ctx.accountChangePasswordFormData.status` where the page should show `submitted`.
+
+---
+
+## 11. Account password recovery
+
+These two components ask Elastic Path to start password recovery. They do not sign the shopper in, redeem a code, or set a new password. Sending the recovery email is the host's integration.
+
+The browser calls `identity.requestPasswordRecovery({ username })`, which posts to `/ep/account/password/recovery/request`. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not required. The confirmation is `{}` whether or not that username exists. The username is not published.
+
+### EPAccountForgotPasswordFormProvider
+
+**EP Account Forgot Password Form Provider.** Registration name `plasmic-commerce-ep-account-forgot-password-form-provider`. Required parent: `plasmic-commerce-ep-account-provider` (EP Account Provider). Do not put it inside an authenticated-only gate.
+
+**Props:**
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `children` | slot | the username field | The field, a native button, and native text. The provider does not add a layout |
+| `previewState` | `"auto" \| "idle" \| "submitting" \| "submitted" \| "error" \| "invalid"` | `"auto"` | Studio only. Published pages ignore it |
+
+**DataProviders:**
+
+- `accountForgotPasswordFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The username is not in this object.
+
+**Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, while a request is in progress, or again for a username that just received a confirmation. An empty username publishes `invalid_input` and does not call. Success leaves the username in the input and sets `submitted`.
+
+**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` / `Password recovery could not be started. Please try again.` `invalid` publishes `invalid_input` / `Enter a valid username.` The canvas does not call `identity.requestPasswordRecovery()`.
+
+### EPAccountForgotPasswordField
+
+**EP Account Forgot Password Field.** Registration name `plasmic-commerce-ep-account-forgot-password-field`. Required parent: `plasmic-commerce-ep-account-forgot-password-form-provider`.
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `label` | `string` | Username | Label text |
+| `inputType` | `"text" \| "email"` | `"text"` | Email changes the input and autocomplete only. The password profile decides whether the username must be an email |
+
+The field is read-only in the Studio canvas and while `status` is `submitting`. It does not publish its value.
+
+Example:
+
+1. EP Account Forgot Password Form Provider, inside EP Account Provider and outside an authenticated gate.
+2. EP Account Forgot Password Field.
+3. A native button whose click action is that provider's Submit action.
+4. Native text bound to `$ctx.accountForgotPasswordFormData.error?.message`. Bind `$ctx.accountForgotPasswordFormData.status` where the page should show `submitted`.

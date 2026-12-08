@@ -86,6 +86,30 @@ export type AccountContext = {
 export type AccountFieldName = "accountMember.id" | "accountMember.name" | "accountMember.email" | "selectedAccount.name" | "selectedAccount.id" | "lapsedAccount.name" | "lapsedAccount.id";
 
 // @public (undocumented)
+export interface AccountForgotPasswordFormData {
+    // (undocumented)
+    error: AccountForgotPasswordFormError | null;
+    // (undocumented)
+    isSubmitting: boolean;
+    // (undocumented)
+    status: AccountForgotPasswordFormStatus;
+}
+
+// @public (undocumented)
+export interface AccountForgotPasswordFormError {
+    // (undocumented)
+    code: string;
+    // (undocumented)
+    message: string;
+}
+
+// @public (undocumented)
+export type AccountForgotPasswordFormStatus = "idle" | "submitting" | "submitted" | "error";
+
+// @public (undocumented)
+export type AccountForgotPasswordPreviewState = "auto" | "idle" | "submitting" | "submitted" | "error" | "invalid";
+
+// @public (undocumented)
 export type AccountGateWhen = "authenticated" | "anonymous" | "selected" | "lapsed";
 
 // @public (undocumented)
@@ -742,6 +766,18 @@ export function EPAccountField(props: EPAccountFieldProps): React_2.JSX.Element 
 export const epAccountFieldMeta: CodeComponentMeta<EPAccountFieldProps>;
 
 // @public (undocumented)
+export function EPAccountForgotPasswordField(props: EPAccountForgotPasswordFieldProps): React_2.JSX.Element;
+
+// @public (undocumented)
+export const epAccountForgotPasswordFieldMeta: CodeComponentMeta<EPAccountForgotPasswordFieldProps>;
+
+// @public (undocumented)
+export const EPAccountForgotPasswordFormProvider: React_2.ForwardRefExoticComponent<EPAccountForgotPasswordFormProviderProps & React_2.RefAttributes<EPAccountForgotPasswordFormProviderActions>>;
+
+// @public (undocumented)
+export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccountForgotPasswordFormProviderProps>;
+
+// @public (undocumented)
 export function EPAccountFormField(props: EPAccountFormFieldProps): React_2.JSX.Element | null;
 
 // @public (undocumented)
@@ -1026,6 +1062,15 @@ export const EPAccountRegistrationFormProvider: React_2.ForwardRefExoticComponen
 
 // @public (undocumented)
 export const epAccountRegistrationFormProviderMeta: CodeComponentMeta<EPAccountRegistrationFormProviderProps>;
+
+// @public
+export interface EpAccountRequestPasswordRecoveryRequest {
+    // (undocumented)
+    username: string;
+}
+
+// @public
+export type EpAccountRequestPasswordRecoveryResult = Record<string, never>;
 
 // @public (undocumented)
 export interface EpAccountRosterRequest {
@@ -1537,6 +1582,11 @@ export interface EpIdentityOperations {
     register: {
         request: EpAccountRegisterRequest;
         response: EpAccountLoginResult;
+    };
+    // (undocumented)
+    requestPasswordRecovery: {
+        request: EpAccountRequestPasswordRecoveryRequest;
+        response: EpAccountRequestPasswordRecoveryResult;
     };
     // (undocumented)
     rollAccount: {
@@ -2207,6 +2257,12 @@ export function registerEPAccountChangePasswordFormProvider(loader?: Registerabl
 
 // @public (undocumented)
 export function registerEPAccountField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountFieldProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountForgotPasswordField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountForgotPasswordFieldProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountForgotPasswordFormProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountForgotPasswordFormProviderProps>): void;
 
 // @public (undocumented)
 export function registerEPAccountFormField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountFormFieldProps>): void;

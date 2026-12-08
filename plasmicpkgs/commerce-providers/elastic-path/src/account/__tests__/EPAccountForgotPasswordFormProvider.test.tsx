@@ -1,0 +1,318 @@
+/** @jest-environment jsdom */
+
+const mockUsePlasmicCanvasContext = jest.fn().mockReturnValue(false);
+
+jest.mock("@plasmicapp/host", () => {
+  const React = require("react");
+  return {
+    DataProvider: ({ children, name, data }: any) =>
+      React.createElement(
+        "div",
+        {
+          "data-testid": `data-provider-${name}`,
+          "data-value": JSON.stringify(data),
+        },
+        children
+      ),
+    usePlasmicCanvasContext: (...args: any[]) =>
+      mockUsePlasmicCanvasContext(...args),
+  };
+});
+
+jest.mock("@plasmicapp/host/registerComponent", () => {
+  const fn = jest.fn();
+  fn.default = jest.fn();
+  return fn;
+});
+
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+
+const {
+  EPAccountForgotPasswordFormProvider,
+  epAccountForgotPasswordFormProviderMeta,
+} = require("../EPAccountForgotPasswordFormProvider");
+const {
+  EPAccountForgotPasswordField,
+  epAccountForgotPasswordFieldMeta,
+} = require("../EPAccountForgotPasswordField");
+
+interface RecoveryActions {
+  submit(): Promise<void>;
+}
+
+const RECOVERY_URL = "/api/ep/ep/account/password/recovery/request";
+const USERNAME = "shopper-42";
+
+function publishedForm() {
+  return JSON.parse(
+    screen
+      .getByTestId("data-provider-accountForgotPasswordFormData")
+      .getAttribute("data-value")!
+  );
+}
+
+function input() {
+  return screen.getByLabelText("Username *") as HTMLInputElement;
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(body),
+    text: () => Promise.resolve(JSON.stringify(body)),
+  };
+}
+
+function installFetch(options?: {
+  hang?: boolean;
+  status?: number;
+  body?: unknown;
+}) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  let release: (value?: unknown) => void = () => {};
+  const fetchImpl = jest.fn((url: string, init: RequestInit = {}) => {
+    const isRecovery = String(url) === RECOVERY_URL;
+    calls.push({ url: String(url), init });
+    if (!isRecovery) {
+      return Promise.resolve(jsonResponse({}));
+    }
+    const recoveryCount = calls.filter((call) => call.url === RECOVERY_URL).length;
+    if (options?.hang && recoveryCount === 1) {
+      return new Promise((resolve) => {
+        release = () =>
+          resolve(jsonResponse(options.body ?? {}, options.status ?? 200));
+      });
+    }
+    return Promise.resolve(
+      jsonResponse(options?.body ?? {}, options?.status ?? 200)
+    );
+  });
+  global.fetch = fetchImpl as unknown as typeof fetch;
+  return {
+    release: () => release(),
+    recoveryCalls: () => calls.filter((call) => call.url === RECOVERY_URL),
+  };
+}
+
+function Form({
+  previewState,
+  inputType,
+  formRef,
+}: {
+  previewState?: string;
+  inputType?: "text" | "email";
+  formRef: React.RefObject<RecoveryActions>;
+}) {
+  return (
+    <EPAccountForgotPasswordFormProvider
+      ref={formRef}
+      previewState={previewState}
+    >
+      <EPAccountForgotPasswordField inputType={inputType} />
+    </EPAccountForgotPasswordFormProvider>
+  );
+}
+
+describe("EP Account Forgot Password registration", () => {
+  it("registers the provider under EP Account Provider with a submit action", () => {
+    expect(epAccountForgotPasswordFormProviderMeta).toMatchObject({
+      name: "plasmic-commerce-ep-account-forgot-password-form-provider",
+      displayName: "EP Account Forgot Password Form Provider",
+      importName: "EPAccountForgotPasswordFormProvider",
+      importPath: "@elasticpath/plasmic-ep-commerce-elastic-path",
+      parentComponentName: "plasmic-commerce-ep-account-provider",
+      providesData: true,
+    });
+    expect(
+      epAccountForgotPasswordFormProviderMeta.refActions?.submit
+    ).toMatchObject({
+      displayName: "Submit",
+      argTypes: [],
+    });
+    const slot = epAccountForgotPasswordFormProviderMeta.props?.children as {
+      type: string;
+      defaultValue: { name: string }[];
+    };
+    expect(slot.type).toBe("slot");
+    expect(slot.defaultValue.map((child) => child.name)).toEqual([
+      "plasmic-commerce-ep-account-forgot-password-field",
+    ]);
+    const preview = epAccountForgotPasswordFormProviderMeta.props
+      ?.previewState as { options: { value: string }[] };
+    expect(preview.options.map((option) => option.value)).toEqual([
+      "auto",
+      "idle",
+      "submitting",
+      "submitted",
+      "error",
+      "invalid",
+    ]);
+  });
+
+  it("registers a text-or-email username field under the provider", () => {
+    expect(epAccountForgotPasswordFieldMeta).toMatchObject({
+      name: "plasmic-commerce-ep-account-forgot-password-field",
+      displayName: "EP Account Forgot Password Field",
+      importName: "EPAccountForgotPasswordField",
+      parentComponentName:
+        "plasmic-commerce-ep-account-forgot-password-form-provider",
+    });
+    const inputType = epAccountForgotPasswordFieldMeta.props?.inputType as {
+      options: string[];
+      defaultValue: string;
+    };
+    expect(inputType.options).toEqual(["text", "email"]);
+    expect(inputType.defaultValue).toBe("text");
+  });
+});
+
+describe("EP Account Forgot Password form", () => {
+  beforeEach(() => {
+    mockUsePlasmicCanvasContext.mockReturnValue(false);
+  });
+
+  it("sends the trimmed username and then confirms without publishing it", async () => {
+    const fetchMock = installFetch();
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: `  ${USERNAME}  ` } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(1);
+    expect(JSON.parse(fetchMock.recoveryCalls()[0].init.body as string)).toEqual(
+      { username: USERNAME }
+    );
+    expect(publishedForm()).toEqual({
+      status: "submitted",
+      isSubmitting: false,
+      error: null,
+    });
+    expect(
+      screen
+        .getByTestId("data-provider-accountForgotPasswordFormData")
+        .getAttribute("data-value")
+    ).not.toContain(USERNAME);
+  });
+
+  it("does not call when the username is empty", async () => {
+    const fetchMock = installFetch();
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(0);
+    expect(publishedForm().error).toMatchObject({ code: "invalid_input" });
+    expect(screen.getByText("This field is required")).toBeTruthy();
+  });
+
+  it("ignores a second submit while the first is in flight and after confirmation", async () => {
+    const fetchMock = installFetch({ hang: true });
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = formRef.current!.submit();
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(1);
+    await act(async () => {
+      fetchMock.release();
+      await first;
+    });
+    expect(publishedForm().status).toBe("submitted");
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(1);
+    fireEvent.change(input(), { target: { value: "other-name" } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(2);
+    expect(publishedForm().status).toBe("submitted");
+  });
+
+  it("publishes a safe error and does not confirm", async () => {
+    installFetch({
+      status: 502,
+      body: {
+        code: "upstream_error",
+        message: "Password recovery could not be started. Please try again.",
+        token: "secret-token",
+      },
+    });
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(publishedForm()).toMatchObject({
+      status: "error",
+      isSubmitting: false,
+      error: {
+        code: "upstream_error",
+        message: "Password recovery could not be started. Please try again.",
+      },
+    });
+    expect(JSON.stringify(publishedForm())).not.toContain("secret-token");
+  });
+
+  it("uses a text input by default and an email input when asked", () => {
+    const formRef = React.createRef<RecoveryActions>();
+    const { unmount } = render(<Form formRef={formRef} />);
+    expect(input().type).toBe("text");
+    expect(input().autocomplete).toBe("username");
+    unmount();
+    render(<Form formRef={formRef} inputType="email" />);
+    expect(input().type).toBe("email");
+    expect(input().autocomplete).toBe("email");
+  });
+
+  it("does not request recovery from the canvas", async () => {
+    mockUsePlasmicCanvasContext.mockReturnValue({});
+    const fetchMock = installFetch();
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} previewState="error" />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(0);
+    expect(input().readOnly).toBe(true);
+    expect(publishedForm()).toMatchObject({
+      status: "error",
+      error: {
+        code: "upstream_error",
+        message: "Password recovery could not be started. Please try again.",
+      },
+    });
+    expect(JSON.stringify(publishedForm())).not.toContain(USERNAME);
+  });
+
+  it.each([
+    ["submitting", "submitting", true],
+    ["submitted", "submitted", false],
+    ["invalid", "error", false],
+  ] as const)(
+    "previews %s without a request",
+    async (preview, status, submitting) => {
+      mockUsePlasmicCanvasContext.mockReturnValue({});
+      const fetchMock = installFetch();
+      const formRef = React.createRef<RecoveryActions>();
+      render(<Form formRef={formRef} previewState={preview} />);
+      expect(fetchMock.recoveryCalls()).toHaveLength(0);
+      expect(publishedForm().status).toBe(status);
+      expect(publishedForm().isSubmitting).toBe(submitting);
+      if (preview === "invalid") {
+        expect(publishedForm().error.code).toBe("invalid_input");
+        expect(screen.getByText("Enter a valid username.")).toBeTruthy();
+      }
+    }
+  );
+});

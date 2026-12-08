@@ -50,6 +50,22 @@ export {
   epAccountChangePasswordFieldMeta,
 } from "./EPAccountChangePasswordField";
 export {
+  EPAccountForgotPasswordFormProvider,
+  registerEPAccountForgotPasswordFormProvider,
+  epAccountForgotPasswordFormProviderMeta,
+} from "./EPAccountForgotPasswordFormProvider";
+export type {
+  AccountForgotPasswordFormData,
+  AccountForgotPasswordFormError,
+  AccountForgotPasswordFormStatus,
+  AccountForgotPasswordPreviewState,
+} from "./EPAccountForgotPasswordFormProvider";
+export {
+  EPAccountForgotPasswordField,
+  registerEPAccountForgotPasswordField,
+  epAccountForgotPasswordFieldMeta,
+} from "./EPAccountForgotPasswordField";
+export {
   EPAccountGate,
   registerEPAccountGate,
   epAccountGateMeta,

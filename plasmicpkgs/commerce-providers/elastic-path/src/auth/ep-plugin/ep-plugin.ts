@@ -74,6 +74,16 @@ import {
   verifyAccountMemberPassword,
 } from "./account-password";
 import {
+  PasswordRecoveryError,
+  RECOVERY_BODY_MESSAGE,
+  RECOVERY_UNAVAILABLE_MESSAGE,
+  RECOVERY_UPSTREAM_MESSAGE,
+  assertUsernameFormat,
+  parsePasswordRecoveryBody,
+  readPasswordProfileRecoverySettings,
+  requestResetPasswordOtp,
+} from "./account-password-recovery";
+import {
   AccountAuthenticationSettingsError,
   AccountMemberReadError,
   AccountMemberUpdateError,
@@ -1679,6 +1689,74 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
         }
       ),
 
+      epAccountRequestPasswordRecovery: createAuthEndpoint(
+        "/ep/account/password/recovery/request",
+        { method: "POST" },
+        async (ctx) => {
+          const existing = await readExistingSession(ctx);
+          if (!existing?.user || !existing?.session) return noSessionError();
+
+          const parsed = parsePasswordRecoveryBody(ctx.body);
+          if (!parsed.ok) {
+            return jsonError("invalid_input", 400, RECOVERY_BODY_MESSAGE);
+          }
+
+          const session = sessionWithLapseApplied(existing.session);
+          if (
+            typeof session.epAccessToken !== "string" ||
+            !session.epAccessToken ||
+            typeof session.epHost !== "string" ||
+            !session.epHost
+          ) {
+            return jsonError("upstream_error", 502, RECOVERY_UPSTREAM_MESSAGE);
+          }
+
+          try {
+            const realmId = await readAuthenticationRealmId({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+            });
+            const profileId = await passwordProfileId(
+              session.epHost,
+              session.epAccessToken
+            );
+            const settings = await readPasswordProfileRecoverySettings({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+              realmId,
+              passwordProfileId: profileId,
+            });
+            assertUsernameFormat(parsed.username, settings.usernameFormat);
+            await requestResetPasswordOtp({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+              realmId,
+              passwordProfileId: profileId,
+              username: parsed.username,
+            });
+            return ctx.json(
+              epIdentityPayload("requestPasswordRecovery", {})
+            );
+          } catch (err) {
+            if (err instanceof PasswordRecoveryError) {
+              return jsonError(err.code, err.status, err.message);
+            }
+            if (
+              err instanceof EpAccountTokenError &&
+              (err.code === "password_profile_unresolved" ||
+                err.code === "password_profile_ambiguous")
+            ) {
+              return jsonError(
+                "password_profile_unavailable",
+                502,
+                RECOVERY_UNAVAILABLE_MESSAGE
+              );
+            }
+            return jsonError("upstream_error", 502, RECOVERY_UPSTREAM_MESSAGE);
+          }
+        }
+      ),
+
       // No path: server code calls this through `auth.api`, the router never
       // mounts it, and a browser cannot name the cart its session holds.
       epCart: createAuthEndpoint(
@@ -1708,5 +1786,14 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
         }
       ),
     },
+    rateLimit: [
+      {
+        pathMatcher(path) {
+          return path === "/ep/account/password/recovery/request";
+        },
+        window: 60,
+        max: 3,
+      },
+    ],
   };
 }

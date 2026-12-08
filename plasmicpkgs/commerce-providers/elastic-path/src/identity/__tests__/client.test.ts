@@ -65,6 +65,7 @@ describe("createEpIdentityClient", () => {
       currentPassword: "old-secret",
       newPassword: "new-secret",
     });
+    await client.requestPasswordRecovery({ username: "buyer" });
 
     expect(stub.calls.map((c) => c.url)).toEqual([
       "/api/ep/get-session",
@@ -86,6 +87,7 @@ describe("createEpIdentityClient", () => {
       "/api/ep/ep/account/addresses/update",
       "/api/ep/ep/account/member/update",
       "/api/ep/ep/account/password/change",
+      "/api/ep/ep/account/password/recovery/request",
     ]);
   });
 
@@ -124,6 +126,24 @@ describe("createEpIdentityClient", () => {
     expect(JSON.parse(stub.calls[0].init.body as string)).toEqual({
       currentPassword: "old-secret",
       newPassword: "new-secret",
+    });
+    expect(stub.calls[0].init.credentials).toBe("include");
+  });
+
+  it("sends the username and nothing else", async () => {
+    const stub = fetchStub(() => json({}));
+    const client = createEpIdentityClient({ fetch: stub.fetch });
+
+    await expect(
+      client.requestPasswordRecovery({ username: "buyer" })
+    ).resolves.toEqual({});
+
+    expect(stub.calls[0].init.method).toBe("POST");
+    expect(stub.calls[0].url).toBe(
+      "/api/ep/ep/account/password/recovery/request"
+    );
+    expect(JSON.parse(stub.calls[0].init.body as string)).toEqual({
+      username: "buyer",
     });
     expect(stub.calls[0].init.credentials).toBe("include");
   });

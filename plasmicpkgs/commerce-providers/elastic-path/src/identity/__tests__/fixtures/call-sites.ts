@@ -209,6 +209,30 @@ identity.changePassword({
   confirmPassword: "new-secret",
 });
 
+identity.requestPasswordRecovery({ username: "buyer" });
+// @ts-expect-error username is required
+identity.requestPasswordRecovery({});
+identity.requestPasswordRecovery({
+  username: "buyer",
+  // @ts-expect-error the server chooses the password profile
+  passwordProfileId: "profile-1",
+});
+identity.requestPasswordRecovery({
+  username: "buyer",
+  // @ts-expect-error the server chooses the realm
+  realmId: "realm-1",
+});
+identity.requestPasswordRecovery({
+  username: "buyer",
+  // @ts-expect-error purpose stays on the server
+  purpose: "reset_password",
+});
+identity.requestPasswordRecovery({
+  username: "buyer",
+  // @ts-expect-error tokens stay on the server
+  token: "secret",
+});
+
 // Deselecting is passing null, not omitting the field.
 identity.selectAccount({ accountId: "acct-1" });
 identity.selectAccount({ accountId: null });

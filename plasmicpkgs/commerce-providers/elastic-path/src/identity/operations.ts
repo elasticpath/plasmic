@@ -59,6 +59,17 @@ export interface EpAccountChangePasswordRequest {
 /** Success carries no fields. The shopper session is unchanged. */
 export type EpAccountChangePasswordResult = Record<string, never>;
 
+/**
+ * A password-recovery request. The username is sent as entered. The server
+ * derives the realm and password profile.
+ */
+export interface EpAccountRequestPasswordRecoveryRequest {
+  username: string;
+}
+
+/** Success carries no fields. The shopper session is unchanged. */
+export type EpAccountRequestPasswordRecoveryResult = Record<string, never>;
+
 /** One saved address of the selected organisation. */
 export interface EpAccountAddress {
   id: string;
@@ -317,6 +328,10 @@ export interface EpIdentityOperations {
     request: EpAccountChangePasswordRequest;
     response: EpAccountChangePasswordResult;
   };
+  requestPasswordRecovery: {
+    request: EpAccountRequestPasswordRecoveryRequest;
+    response: EpAccountRequestPasswordRecoveryResult;
+  };
 }
 
 export type EpIdentityOperationName = keyof EpIdentityOperations;
@@ -361,6 +376,10 @@ export const EP_IDENTITY_ROUTES: {
   },
   updateMember: { path: "/ep/account/member/update", method: "POST" },
   changePassword: { path: "/ep/account/password/change", method: "POST" },
+  requestPasswordRecovery: {
+    path: "/ep/account/password/recovery/request",
+    method: "POST",
+  },
 };
 
 export const EP_IDENTITY_OPERATION_NAMES = Object.keys(

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+`identity.requestPasswordRecovery({ username })` and
+`POST /ep/account/password/recovery/request` ask Elastic Path to start a
+password reset for that username. The shopper session is required. An account
+member is not. The server uses the configured password profile, including a
+single discovered profile, and `username_format`. Success is `{}`. An unknown
+username gets the same confirmation. The one-time password is not returned.
+This does not set a new password and does not send email. The host's
+integration delivers the recovery message. The route allows 3 requests per 60
+seconds per client IP while Better Auth rate limiting is enabled. Those
+counters stay in memory on one process unless the deployment adds a shared
+store or a gateway limit.
+
 ### Breaking
 
 This release reverses the design 0.3.0 documented. 0.3.0 moved the shopper's
