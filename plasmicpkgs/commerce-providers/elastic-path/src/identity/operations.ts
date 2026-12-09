@@ -60,8 +60,9 @@ export interface EpAccountChangePasswordRequest {
 export type EpAccountChangePasswordResult = Record<string, never>;
 
 /**
- * A password-recovery request. The username is sent as entered. The server
- * derives the realm and password profile.
+ * A password-recovery request. `username` is the string the caller supplies.
+ * This operation does not trim it. The recovery route does not trim or
+ * normalize it either. The server derives the realm and password profile.
  */
 export interface EpAccountRequestPasswordRecoveryRequest {
   username: string;

@@ -2,6 +2,8 @@
  * EPAccountForgotPasswordFormProvider — asks Elastic Path to start password recovery.
  *
  * Owns the username and calls `useEpIdentity().requestPasswordRecovery`.
+ * Leading and trailing whitespace is removed before that call. The identity
+ * operation and the recovery route keep the username they are given.
  * It does not redeem a code or set a new password.
  */
 

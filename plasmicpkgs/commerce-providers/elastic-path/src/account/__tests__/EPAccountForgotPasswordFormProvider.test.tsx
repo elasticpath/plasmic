@@ -26,7 +26,7 @@ jest.mock("@plasmicapp/host/registerComponent", () => {
 });
 
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const {
   EPAccountForgotPasswordFormProvider,
@@ -36,6 +36,7 @@ const {
   EPAccountForgotPasswordField,
   epAccountForgotPasswordFieldMeta,
 } = require("../EPAccountForgotPasswordField");
+const { EPAccountProvider } = require("../EPAccountProvider");
 
 interface RecoveryActions {
   submit(): Promise<void>;
@@ -44,6 +45,12 @@ interface RecoveryActions {
 
 const RECOVERY_URL = "/api/ep/ep/account/password/recovery/request";
 const USERNAME = "shopper-42";
+
+function publishedAccount() {
+  return JSON.parse(
+    screen.getByTestId("data-provider-account").getAttribute("data-value")!
+  );
+}
 
 function publishedForm() {
   return JSON.parse(
@@ -202,6 +209,46 @@ describe("EP Account Forgot Password form", () => {
         .getByTestId("data-provider-accountForgotPasswordFormData")
         .getAttribute("data-value")
     ).not.toContain(USERNAME);
+  });
+
+  it("submits from an anonymous shopper session with no account member", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    global.fetch = jest.fn((url: string, init: RequestInit = {}) => {
+      const target = String(url);
+      calls.push({ url: target, init });
+      if (target.endsWith("/get-session")) {
+        return Promise.resolve(
+          jsonResponse({ session: { id: "sess-anon" } })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as unknown as typeof fetch;
+    const formRef = React.createRef<RecoveryActions>();
+    render(
+      <EPAccountProvider>
+        <Form formRef={formRef} />
+      </EPAccountProvider>
+    );
+    expect(input()).toBeTruthy();
+    await waitFor(() => {
+      expect(publishedAccount()).toMatchObject({
+        state: "anonymous",
+        accountMember: null,
+      });
+    });
+    fireEvent.change(input(), { target: { value: `  ${USERNAME}  ` } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    const recovery = calls.filter((call) => call.url === RECOVERY_URL);
+    expect(recovery).toHaveLength(1);
+    expect(JSON.parse(recovery[0].init.body as string)).toEqual({
+      username: USERNAME,
+    });
+    expect(publishedForm().status).toBe("submitted");
+    expect(
+      calls.some((call) => call.url.includes("/account/member"))
+    ).toBe(false);
   });
 
   it("does not call when the username is empty", async () => {

@@ -2,21 +2,6 @@
 
 ## Unreleased
 
-`identity.requestPasswordRecovery({ username })` and
-`POST /ep/account/password/recovery/request` ask Elastic Path to start a
-password reset for that username. The shopper session is required. An account
-member is not. The server uses the configured password profile, including a
-single discovered profile, and `username_format`. Upstream HTTP 201, 202, and
-404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed
-`upstream_error`, not that confirmation. The integration store verified for
-this feature returned 202 for both a known and a nonexistent username. Other
-stores are not guaranteed to do the same. The one-time password is not returned.
-This does not set a new password and does not send email. The host's
-integration delivers the recovery message. The route allows 3 requests per 60
-seconds per client IP while Better Auth rate limiting is enabled. Those
-counters stay in memory on one process unless the deployment adds a shared
-store or a gateway limit.
-
 ### Breaking
 
 This release reverses the design 0.3.0 documented. 0.3.0 moved the shopper's
@@ -206,6 +191,21 @@ removed component or a removed published prop. All are empty instead.
   Stripe Payment's `submitPayment` lead with "Deprecated — ignored.".
 
 ### Added
+
+`identity.requestPasswordRecovery({ username })` and
+`POST /ep/account/password/recovery/request` ask Elastic Path to start a
+password reset for that username. The shopper session is required. An account
+member is not. The server uses the configured password profile, including a
+single discovered profile, and `username_format`. Upstream HTTP 201, 202, and
+404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed
+`upstream_error`, not that confirmation. The integration store verified for
+this feature returned 202 for both a known and a nonexistent username. Other
+stores are not guaranteed to do the same. The one-time password is not returned.
+This does not set a new password and does not send email. The host's
+integration delivers the recovery message. The route allows 3 requests per 60
+seconds per client IP while Better Auth rate limiting is enabled. Those
+counters stay in memory on one process unless the deployment adds a shared
+store or a gateway limit.
 
 Every root export is also its own entry point, named after the export, such
 as `@elasticpath/plasmic-ep-commerce-elastic-path/EPProductGrid`.

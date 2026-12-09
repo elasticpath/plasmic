@@ -57,8 +57,9 @@ function nonemptyString(value: unknown): value is string {
 }
 
 /**
- * `identity.requestPasswordRecovery()` may send only the username, untrimmed.
- * Anything else names a realm, profile, or purpose this operation derives.
+ * The body may contain only `username`. The value is used as supplied.
+ * This route does not trim or normalize it. Anything else names a realm,
+ * profile, or purpose this operation derives.
  */
 export function parsePasswordRecoveryBody(
   body: unknown
