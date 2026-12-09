@@ -1,7 +1,6 @@
 import { betterAuth } from "better-auth";
 import { getCookieCache } from "better-auth/cookies";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EP_IDENTITY_ROUTES } from "../../../identity/operations";
 import { DEFAULT_HOST_ALLOWLIST } from "../../host-allowlist";
 import { EP_ACCOUNT_TOKEN_HEADER } from "../envelope";
 import { epPlugin } from "../ep-plugin";
@@ -26,10 +25,6 @@ const UPSTREAM_DETAIL = "upstream-detail-must-not-leak";
 const ACCOUNT_TOKEN = "account-token-must-not-leak";
 
 const PROFILE_COLLECTION = `${EP_HOST}/v2/authentication-realms/${REALM}/password-profiles`;
-const RECOVERY_PATH = EP_IDENTITY_ROUTES.requestPasswordRecovery.path;
-const HANDLER_RECOVERY_URL = `http://localhost:3000/api/auth${RECOVERY_PATH}`;
-const HANDLER_CHANGE_URL =
-  "http://localhost:3000/api/auth/ep/account/password/change";
 
 let originalFetch: typeof fetch;
 let profileBody: Record<string, unknown> | null = null;
@@ -211,12 +206,10 @@ afterEach(() => {
 
 function buildAuth(options: {
   passwordProfileId?: string;
-  rateLimit?: boolean;
 } = {}) {
   return betterAuth({
     secret: SECRET,
     baseURL: "http://localhost:3000",
-    rateLimit: options.rateLimit ? { enabled: true } : undefined,
     plugins: [
       epPlugin({
         hostAllowlist: DEFAULT_HOST_ALLOWLIST,
@@ -283,21 +276,6 @@ async function recover(auth: any, cookies: string, body: unknown) {
     asResponse: true,
   });
   return { res, cookies: mergeCookies(cookies, res), body: await res.json() };
-}
-
-async function handlerPost(auth: any, url: string, cookies: string, body: unknown) {
-  const res = await auth.handler(
-    new Request(url, {
-      method: "POST",
-      headers: {
-        cookie: cookies,
-        "content-type": "application/json",
-        origin: "http://localhost:3000",
-      },
-      body: JSON.stringify(body),
-    })
-  );
-  return res as Response;
 }
 
 function otpCalls() {
@@ -432,7 +410,7 @@ describe("requesting password recovery", () => {
     expectNoSecrets(body);
   });
 
-  it.each([400, 422, 500])(
+  it.each([400, 422, 429, 500])(
     "keeps HTTP %s as a fixed upstream failure",
     async (status) => {
       otpStatus = status;
@@ -576,37 +554,5 @@ describe("requesting password recovery", () => {
     expect(otpCalls()[0].authorization).toBe("Bearer anon-token");
     expect(otpCalls()[0].accountToken).toBeNull();
     expect(JSON.stringify(otpCalls()[0])).not.toContain(ACCOUNT_TOKEN);
-  });
-
-  it("limits the registered recovery route to 3 requests per 60 seconds and leaves password change alone", async () => {
-    const plugin = epPlugin({
-      hostAllowlist: DEFAULT_HOST_ALLOWLIST,
-      clientId: EP_CLIENT_ID,
-      host: EP_HOST,
-      passwordProfileId: PROFILE,
-    });
-    const match = plugin.rateLimit![0].pathMatcher;
-    expect(match(EP_IDENTITY_ROUTES.requestPasswordRecovery.path)).toBe(true);
-    expect(match(EP_IDENTITY_ROUTES.changePassword.path)).toBe(false);
-
-    const auth = buildAuth({ rateLimit: true });
-    const cookies = await anonymous(auth);
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const res = await handlerPost(auth, HANDLER_CHANGE_URL, cookies, {
-        currentPassword: "old",
-        newPassword: "new",
-      });
-      expect(res.status).not.toBe(429);
-    }
-    const before = otpCalls().length;
-    const statuses: number[] = [];
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const res = await handlerPost(auth, HANDLER_RECOVERY_URL, cookies, {
-        username: USERNAME,
-      });
-      statuses.push(res.status);
-    }
-    expect(statuses).toEqual([200, 200, 200, 429]);
-    expect(otpCalls().length - before).toBe(3);
   });
 });

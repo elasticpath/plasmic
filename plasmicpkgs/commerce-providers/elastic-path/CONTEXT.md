@@ -179,7 +179,7 @@ and any reset flow, are outside this.
 _Avoid_: logout, session revocation, forgot-password, recovery email
 
 **Password recovery request**:
-A shopper asking Elastic Path to start a reset for a username.
+A shopper asking Elastic Path to start password recovery for a username.
 `identity.requestPasswordRecovery({ username })` posts that one nonempty
 string to `/ep/account/password/recovery/request`. The shopper session is
 required. An account member is not. The server chooses the realm and password
@@ -189,7 +189,7 @@ requests a one-time password with purpose `reset_password`. Upstream HTTP
 become a fixed `upstream_error`, not that confirmation. The integration store
 verified for this feature returned 202 for both a known and a nonexistent
 username. Other stores are not guaranteed to do the same. It does not redeem
-the code or change the password. The host sends the recovery email.
+the code or change the password. The host delivers the recovery message.
 _Avoid_: password change, reset password, webhook
 
 **Selected account**:

@@ -1790,14 +1790,5 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
         }
       ),
     },
-    rateLimit: [
-      {
-        pathMatcher(path) {
-          return path === recoveryPath;
-        },
-        window: 60,
-        max: 3,
-      },
-    ],
   };
 }

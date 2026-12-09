@@ -131,14 +131,15 @@ export async function readPasswordProfileRecoverySettings(input: {
 }
 
 /**
- * Asks Elastic Path to start a reset for this username.
+ * Asks Elastic Path to start password recovery for this username.
  *
  * HTTP 201 and 202 are acceptance. Their bodies are discarded: a 201 may
  * carry the one-time password. HTTP 404 is the generic not-found response.
  * The profile was loaded before this call, so that 404 is treated as an
  * unknown username and answered with the same acceptance. HTTP 400 and 422
  * are the spec's validation and constraint failures, not a documented
- * unknown-user result, and stay failures. No status is logged.
+ * unknown-user result, and stay failures. Any other status, including HTTP
+ * 429, stays a failure. No status is logged.
  */
 export async function requestResetPasswordOtp(input: {
   host: string;

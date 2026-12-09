@@ -793,9 +793,9 @@ that setting on.
 The server then posts to Elastic Path
 `/v2/authentication-realms/{realmId}/password-profiles/{profileId}/one-time-password-token-request`
 with `purpose` `reset_password`. Success is `{}`. The shopper session is
-unchanged. This call only asks Elastic Path to start recovery. It does not
-redeem a code, set a password, or send email. Delivering the recovery message
-is the host's integration, tracked separately.
+unchanged. This call only asks Elastic Path to start password recovery. It does not
+redeem a code, set a password, or deliver the recovery message. Delivering that
+message is the host's integration, tracked separately.
 
 Elastic Path may answer 201, including a one-time password in the body, or
 202. Both are discarded. The browser receives `{}` either way. A 404 on that
@@ -818,24 +818,17 @@ usernames, profile ids, or tokens:
   configured profile is missing, one-time passwords are not enabled, or
   `username_format` is missing.
 - `upstream_error` (502) — the realm cannot be read, or the one-time-password
-  request fails with anything other than 201, 202, or 404.
+  request fails with anything other than 201, 202, or 404. An Elastic Path
+  HTTP 429 is this failure. It is not the confirmation below.
 
-The route allows 3 requests per 60 seconds per client IP, through better-auth's
-plugin `rateLimit`. Better Auth enables that limit when `NODE_ENV` is
-`production` and disables it in development. Better Auth's default rate limiter
-stores its counters in memory in the current process. A multi-instance or
-serverless deployment needs shared enforcement, because those counters are not
-shared across instances. `createEpAuth` does not expose Better Auth's shared
-rate-limit storage. Use a shared store configured outside this factory, or
-enforce the limit at the gateway.
+This package does not rate-limit the route, and better-auth's production
+request limit is not a substitute. The host does, in two places:
 
-Behind a proxy, Better Auth reads `x-forwarded-for` only when
-`advanced.ipAddress.trustedProxies` lists the proxy. `createEpAuth` does not
-expose that trusted-proxy configuration. Without it, a header with more than
-one address may not identify the real client, and in production the limit falls
-back to one shared bucket for the route. The gateway must overwrite the
-forwarded-IP header with a single verified client address, or enforce its own
-rate limit.
+- Per client IP, at the edge or gateway, using a verified client IP. A
+  client-supplied forwarded-IP chain is not that address.
+- Per username, in the host's route handler. When that limit refuses a
+  username, respond with the same public HTTP 200 `{}` confirmation. A
+  different status or body can show whether the username was accepted.
 
 `POST /ep/account/roster` reads the same list later in the session. With no
 body it reads every page on the server and answers the whole list. With
@@ -1186,6 +1179,8 @@ Then bind the `EPProductProvider` component's advanced `product` prop to `$q.pro
 - **EPAccountProfileField** — Name or email input for the Profile Form Provider. Shows the value from `$ctx.account.accountMember` until the shopper edits it, and keeps that edit if the account reloads. Does not publish the value
 - **EPAccountChangePasswordFormProvider** — Password-change form inside the Account Provider, for a signed-in member. Owns the current, new, and confirm passwords and publishes only `$ctx.accountChangePasswordFormData` (`status`: `idle | submitting | submitted | error`, `isSubmitting`, `error`: `{ code, message } | null`). A normal Studio button calls this Provider's `submit()` ref action. `submit()` does not change a password in Studio Canvas, including interactive Canvas mode. Confirmation is always required and is never sent. Success clears the three fields and leaves the shopper session as it was. A recoverable error keeps the entered values. Preview State only simulates form states during design: `auto` and `idle` follow the form; `submitting`, `submitted`, `error`, and `confirmMismatch` force that state, with a fixed safe message for the last two. Published pages ignore Preview State. **Canvas and Live Preview:** Studio Live Preview and hosted runtime pages can perform real password changes. Use a disposable test account when testing in Live Preview.
 - **EPAccountChangePasswordField** — Current, new, or confirm-password input for the Change Password Form Provider (`name`: `currentPassword`, `newPassword`, or `confirmPassword`). Password inputs, with autocomplete `current-password` for the current password and `new-password` for the other two. Read-only in the Studio canvas and while a change is submitting. Does not publish the value. Place the form inside **EP Account Provider**, then **EP Account Gate** with When set to `authenticated`. In the form slot, use one field for each of `currentPassword`, `newPassword`, and `confirmPassword`. A designer can rearrange them. Leaving out the confirm field does not make confirmation optional. A native button's click action is the form's Submit ref action. Bind native text to `$ctx.accountChangePasswordFormData.error?.message`, and to `$ctx.accountChangePasswordFormData.status` when the page should show success. `current_password_invalid` on that error is a wrong current password, not an expired shopper session
+- **EPAccountPasswordRecoveryRequestFormProvider** — Password-recovery-request form inside the Account Provider. An account member is not required. Owns the username internally and publishes only `$ctx.accountPasswordRecoveryRequestFormData` (`status`: `idle | submitting | submitted | error`, `isSubmitting`, `error`: `{ code, message } | null`). The username is not published. A normal Studio button calls this Provider's `submit()` ref action. `submit()` does nothing in Studio Canvas, including interactive Canvas, while a request is in progress, or again for a username that was just confirmed. **Send again** is a second ref action. It bypasses that confirmed-username guard and requests recovery for the current username, including one Submit would leave confirmed. It still does nothing in Studio Canvas or while a request is in progress. Do not place the form inside an authenticated-only gate. Preview State only simulates form states during design. Published pages ignore it. **Canvas and Live Preview:** Studio Live Preview and hosted runtime pages can send real recovery requests. Studio Canvas does not
+- **EPAccountPasswordRecoveryRequestField** — Username input for the Password Recovery Request Form Provider (`inputType`: `text` or `email`). Text is the default. Email changes the input and autocomplete only; the password profile decides whether the username must be an email. Read-only in the Studio canvas and while recovery is submitting. Does not publish the value. Place the form inside **EP Account Provider**, outside an authenticated gate. A native button's click action is the form's Submit or Send again ref action. Bind native text to `$ctx.accountPasswordRecoveryRequestFormData.error?.message`, and to `$ctx.accountPasswordRecoveryRequestFormData.status` when the page should show success
 - **EPAccountGate** — Renders children when `$ctx.account` matches a condition (`authenticated`, `anonymous`, `selected`, `lapsed`). Consumes the Provider boundary; does not fetch
 - **EPAccountField** — Displays one `$ctx.account` value (member id, member name, member email, or a selected or lapsed organisation name or id). Name and email are empty when the shopper is anonymous, the account is loading, or the profile is absent. Consumes the Provider boundary
 - **EPAccountAddressProvider** — Reads the selected organisation's saved addresses with `identity.accountAddresses()` and publishes `$ctx.accountAddresses` (`status`: `loading | ready | empty | error`, `addresses`, `total`, `error`: `{ code, message } | null`). Place it inside EP Account Provider. It takes no account id, token, filter, or path, and it has no reload action. A normal Studio button calls this Provider's `delete(addressId)` ref action with `$ctx.currentAccountAddress.id`. `delete` no-ops in the Plasmic canvas, does nothing while a delete is in progress, and does nothing again for an address that has already been deleted. At runtime it sends `identity.deleteAccountAddress({ id })` with that trimmed id, then reads the book again. The row stays until that read commits. While that cycle is in progress, every row's `$ctx.accountAddressDeleteData.isDeleting` is true, and only the address being deleted has `status: "deleting"`. Other rows stay `idle` with no error. If the delete succeeds and the read fails, that row stays `deleted` and the error is `account_addresses_refresh_failed`: `The saved address was deleted, but the address list could not be refreshed.` A later delete of a different address is still possible. While `$ctx.account.isLoading` is true, including logout and a reload of the same organisation, status is `loading`, `addresses` is empty, and it does not call. If that reload settles on the same selected organisation, the committed book is shown again without another call. A selected account loads the collection: rows are `ready`, and `{ addresses: [], total }` is `empty`. No selected organisation publishes `error` / `no_selected_account` and does not call. A lapsed organisation publishes `error` / `account_lapsed` and does not call. No account member, or no `$ctx.account`, publishes `error` / `no_account_member`. A failed read publishes `error` with `epIdentityErrorCode()` and the identity error message. `addresses` is empty unless `status` is `ready`. Changing the selected account publishes `loading` and no rows on that render, then loads the new organisation. After a successful create or delete, the address provider reads the book again. That read keeps the current rows visible until it commits, and it is not a Studio reload action. Preview State is Studio only: `auto` shows two sample addresses; `withAddresses`, `empty`, `loading`, `error`, `noSelectedAccount`, and `lapsed` force that state on the canvas. The canvas never calls `identity.accountAddresses()`. Published pages ignore Preview State

@@ -759,6 +759,7 @@ Lookup table for Plasmic dynamic value bindings (`$ctx.xxx`).
 | `currentAccountOrderItem` | EPAccountOrderItemList | `id`, `name`, `sku`, `quantity`, `product_id`, `meta.display_price.with_tax.unit.formatted`, `meta.display_price.with_tax.value.formatted` |
 | `currentAccountOrderItemIndex` | EPAccountOrderItemList | `number` |
 | `accountChangePasswordFormData` | EPAccountChangePasswordFormProvider | `status` (`idle` \| `submitting` \| `submitted` \| `error`), `isSubmitting`, `error` (`{ code, message }` or `null`). Passwords are not published |
+| `accountPasswordRecoveryRequestFormData` | EPAccountPasswordRecoveryRequestFormProvider | `status` (`idle` \| `submitting` \| `submitted` \| `error`), `isSubmitting`, `error` (`{ code, message }` or `null`). The username is not published |
 
 ---
 
@@ -866,7 +867,7 @@ Example, inside the authenticated gate:
 
 ## 11. Account password recovery
 
-These two components ask Elastic Path to start password recovery. They do not sign the shopper in, redeem a code, or set a new password. Sending the recovery email is the host's integration.
+These two components ask Elastic Path to start password recovery. They do not sign the shopper in, redeem a code, or set a new password. Delivering the recovery message is the host's integration.
 
 The browser calls `identity.requestPasswordRecovery({ username })`, which posts to `/ep/account/password/recovery/request`. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not required. Upstream HTTP 201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed `upstream_error`, not that confirmation. The integration store verified for this feature returned 202 for both a known and a nonexistent username. Other stores are not guaranteed to do the same. The username is not published.
 
@@ -887,9 +888,9 @@ The browser calls `identity.requestPasswordRecovery({ username })`, which posts 
 
 **Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, while a request is in progress, or again for a username that just received a confirmation. An empty username publishes `invalid_input` and does not call. Success leaves the username in the input and sets `submitted`.
 
-**Send again** is a second ref action with no arguments. It requests recovery for the current username even after a confirmation, so the shopper does not have to edit the field. It still does nothing in the Studio canvas or while a request is in progress. A second click of Submit after success does not send another request.
+**Send again** is a second ref action with no arguments. It bypasses the guard that stops Submit from repeating a request for a username that was just confirmed, so the shopper does not have to edit the field. It still does nothing in the Studio canvas or while a request is in progress. A second click of Submit after success does not send another request.
 
-**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` / `Password recovery could not be started. Please try again.` `invalid` publishes the empty-username messages: field `This field is required` and form `invalid_input` / `Please complete the required fields.` It does not name an email rule, because a profile may accept any username. The canvas does not call `identity.requestPasswordRecovery()`.
+**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` / `Password recovery could not be started. Please try again.` `invalid` publishes the empty-username messages: field `This field is required` and form `invalid_input` / `Please complete the required fields.` It does not name an email rule, because a profile may accept any username. Studio Canvas, including interactive Canvas, does not call `identity.requestPasswordRecovery()`. Studio Live Preview and hosted runtime pages can send a real recovery request.
 
 ### EPAccountPasswordRecoveryRequestField
 
