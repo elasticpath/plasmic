@@ -870,9 +870,9 @@ These two components ask Elastic Path to start password recovery. They do not si
 
 The browser calls `identity.requestPasswordRecovery({ username })`, which posts to `/ep/account/password/recovery/request`. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not required. Upstream HTTP 201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed `upstream_error`, not that confirmation. The integration store verified for this feature returned 202 for both a known and a nonexistent username. Other stores are not guaranteed to do the same. The username is not published.
 
-### EPAccountForgotPasswordFormProvider
+### EPAccountPasswordRecoveryRequestFormProvider
 
-**EP Account Forgot Password Form Provider.** Registration name `plasmic-commerce-ep-account-forgot-password-form-provider`. Required parent: `plasmic-commerce-ep-account-provider` (EP Account Provider). Do not put it inside an authenticated-only gate.
+**EP Account Password Recovery Request Form Provider.** Registration name `plasmic-commerce-ep-account-password-recovery-request-form-provider`. Required parent: `plasmic-commerce-ep-account-provider` (EP Account Provider). Do not put it inside an authenticated-only gate.
 
 **Props:**
 
@@ -883,7 +883,7 @@ The browser calls `identity.requestPasswordRecovery({ username })`, which posts 
 
 **DataProviders:**
 
-- `accountForgotPasswordFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The username is not in this object.
+- `accountPasswordRecoveryRequestFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The username is not in this object.
 
 **Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, while a request is in progress, or again for a username that just received a confirmation. An empty username publishes `invalid_input` and does not call. Success leaves the username in the input and sets `submitted`.
 
@@ -891,9 +891,9 @@ The browser calls `identity.requestPasswordRecovery({ username })`, which posts 
 
 **Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` / `Password recovery could not be started. Please try again.` `invalid` publishes the empty-username messages: field `This field is required` and form `invalid_input` / `Please complete the required fields.` It does not name an email rule, because a profile may accept any username. The canvas does not call `identity.requestPasswordRecovery()`.
 
-### EPAccountForgotPasswordField
+### EPAccountPasswordRecoveryRequestField
 
-**EP Account Forgot Password Field.** Registration name `plasmic-commerce-ep-account-forgot-password-field`. Required parent: `plasmic-commerce-ep-account-forgot-password-form-provider`.
+**EP Account Password Recovery Request Field.** Registration name `plasmic-commerce-ep-account-password-recovery-request-field`. Required parent: `plasmic-commerce-ep-account-password-recovery-request-form-provider`.
 
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
@@ -904,7 +904,7 @@ The field is read-only in the Studio canvas and while `status` is `submitting`. 
 
 Example:
 
-1. EP Account Forgot Password Form Provider, inside EP Account Provider and outside an authenticated gate.
-2. EP Account Forgot Password Field.
+1. EP Account Password Recovery Request Form Provider, inside EP Account Provider and outside an authenticated gate.
+2. EP Account Password Recovery Request Field.
 3. A native button whose click action is that provider's Submit action.
-4. Native text bound to `$ctx.accountForgotPasswordFormData.error?.message`. Bind `$ctx.accountForgotPasswordFormData.status` where the page should show `submitted`.
+4. Native text bound to `$ctx.accountPasswordRecoveryRequestFormData.error?.message`. Bind `$ctx.accountPasswordRecoveryRequestFormData.status` where the page should show `submitted`.

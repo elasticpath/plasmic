@@ -1,6 +1,6 @@
 /**
- * EPAccountForgotPasswordField — username input for the forgot-password form.
- * Reads and writes the surrounding EP Account Forgot Password Form Provider.
+ * EPAccountPasswordRecoveryRequestField — username input for the password recovery request form.
+ * Reads and writes the surrounding EP Account Password Recovery Request Form Provider.
  */
 
 import { usePlasmicCanvasContext } from "@plasmicapp/host";
@@ -9,23 +9,23 @@ import registerComponent, {
 } from "@plasmicapp/host/registerComponent";
 import React from "react";
 import { Registerable } from "../registerable";
-import { useAccountForgotPasswordForm } from "./EPAccountForgotPasswordFormProvider";
+import { useAccountPasswordRecoveryRequestForm } from "./EPAccountPasswordRecoveryRequestFormProvider";
 
-type ForgotPasswordInputType = "text" | "email";
+type PasswordRecoveryRequestInputType = "text" | "email";
 
-interface EPAccountForgotPasswordFieldProps {
+interface EPAccountPasswordRecoveryRequestFieldProps {
   className?: string;
   label?: string;
-  inputType?: ForgotPasswordInputType;
+  inputType?: PasswordRecoveryRequestInputType;
 }
 
-export function EPAccountForgotPasswordField(
-  props: EPAccountForgotPasswordFieldProps
+export function EPAccountPasswordRecoveryRequestField(
+  props: EPAccountPasswordRecoveryRequestFieldProps
 ) {
   const { className, label = "Username", inputType = "text" } = props;
   const inEditor = !!usePlasmicCanvasContext();
-  const form = useAccountForgotPasswordForm();
-  const id = `ep-account-forgot-password-${React.useId()}`;
+  const form = useAccountPasswordRecoveryRequestForm();
+  const id = `ep-account-password-recovery-request-${React.useId()}`;
   const error = form.fieldError;
   const locked = inEditor || form.status === "submitting";
 
@@ -58,12 +58,12 @@ export function EPAccountForgotPasswordField(
   );
 }
 
-export const epAccountForgotPasswordFieldMeta: CodeComponentMeta<EPAccountForgotPasswordFieldProps> =
+export const epAccountPasswordRecoveryRequestFieldMeta: CodeComponentMeta<EPAccountPasswordRecoveryRequestFieldProps> =
   {
-    name: "plasmic-commerce-ep-account-forgot-password-field",
-    displayName: "EP Account Forgot Password Field",
+    name: "plasmic-commerce-ep-account-password-recovery-request-field",
+    displayName: "EP Account Password Recovery Request Field",
     description:
-      "Username input for the EP Account Forgot Password Form Provider. Renders its validation error. Text is the default. Email changes the input only, and does not require the username to be an email address. Read-only in the Studio canvas and while recovery is submitting. Does not publish the value.",
+      "Username input for the EP Account Password Recovery Request Form Provider. Renders its validation error. Text is the default. Email changes the input only, and does not require the username to be an email address. Read-only in the Studio canvas and while recovery is submitting. Does not publish the value.",
     props: {
       label: { type: "string", defaultValue: "Username" },
       inputType: {
@@ -74,19 +74,19 @@ export const epAccountForgotPasswordFieldMeta: CodeComponentMeta<EPAccountForgot
       },
     },
     importPath: "@elasticpath/plasmic-ep-commerce-elastic-path",
-    importName: "EPAccountForgotPasswordField",
+    importName: "EPAccountPasswordRecoveryRequestField",
     parentComponentName:
-      "plasmic-commerce-ep-account-forgot-password-form-provider",
+      "plasmic-commerce-ep-account-password-recovery-request-form-provider",
   };
 
-export function registerEPAccountForgotPasswordField(
+export function registerEPAccountPasswordRecoveryRequestField(
   loader?: Registerable,
-  customMeta?: CodeComponentMeta<EPAccountForgotPasswordFieldProps>
+  customMeta?: CodeComponentMeta<EPAccountPasswordRecoveryRequestFieldProps>
 ) {
   const doRegisterComponent: typeof registerComponent = (...args) =>
     loader ? loader.registerComponent(...args) : registerComponent(...args);
   doRegisterComponent(
-    EPAccountForgotPasswordField,
-    customMeta ?? epAccountForgotPasswordFieldMeta
+    EPAccountPasswordRecoveryRequestField,
+    customMeta ?? epAccountPasswordRecoveryRequestFieldMeta
   );
 }

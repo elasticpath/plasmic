@@ -1,5 +1,5 @@
 /**
- * EPAccountForgotPasswordFormProvider — asks Elastic Path to start password recovery.
+ * EPAccountPasswordRecoveryRequestFormProvider — asks Elastic Path to start password recovery.
  *
  * Owns the username and calls `useEpIdentity().requestPasswordRecovery`.
  * Leading and trailing whitespace is removed before that call. The identity
@@ -24,13 +24,13 @@ import { useEpIdentity } from "../identity/useEpIdentity";
 import { Registerable } from "../registerable";
 import { useCanvasPreviewState } from "../utils/canvas-preview-state";
 
-export type AccountForgotPasswordFormStatus =
+export type AccountPasswordRecoveryRequestFormStatus =
   | "idle"
   | "submitting"
   | "submitted"
   | "error";
 
-export type AccountForgotPasswordPreviewState =
+export type AccountPasswordRecoveryRequestPreviewState =
   | "auto"
   | "idle"
   | "submitting"
@@ -38,27 +38,27 @@ export type AccountForgotPasswordPreviewState =
   | "error"
   | "invalid";
 
-export interface AccountForgotPasswordFormError {
+export interface AccountPasswordRecoveryRequestFormError {
   code: string;
   message: string;
 }
 
-export interface AccountForgotPasswordFormData {
-  status: AccountForgotPasswordFormStatus;
+export interface AccountPasswordRecoveryRequestFormData {
+  status: AccountPasswordRecoveryRequestFormStatus;
   isSubmitting: boolean;
-  error: AccountForgotPasswordFormError | null;
+  error: AccountPasswordRecoveryRequestFormError | null;
 }
 
-export interface AccountForgotPasswordFormContextValue {
+export interface AccountPasswordRecoveryRequestFormContextValue {
   username: string;
   fieldError: string | null;
-  status: AccountForgotPasswordFormStatus;
-  error: AccountForgotPasswordFormError | null;
+  status: AccountPasswordRecoveryRequestFormStatus;
+  error: AccountPasswordRecoveryRequestFormError | null;
   setUsername(value: string): void;
   submit(): Promise<void>;
 }
 
-const NOOP_FORM: AccountForgotPasswordFormContextValue = {
+const NOOP_FORM: AccountPasswordRecoveryRequestFormContextValue = {
   username: "",
   fieldError: null,
   status: "idle",
@@ -67,20 +67,20 @@ const NOOP_FORM: AccountForgotPasswordFormContextValue = {
   submit: async () => {},
 };
 
-export const AccountForgotPasswordFormContext =
-  React.createContext<AccountForgotPasswordFormContextValue>(NOOP_FORM);
+export const AccountPasswordRecoveryRequestFormContext =
+  React.createContext<AccountPasswordRecoveryRequestFormContextValue>(NOOP_FORM);
 
-export function useAccountForgotPasswordForm(): AccountForgotPasswordFormContextValue {
-  return useContext(AccountForgotPasswordFormContext);
+export function useAccountPasswordRecoveryRequestForm(): AccountPasswordRecoveryRequestFormContextValue {
+  return useContext(AccountPasswordRecoveryRequestFormContext);
 }
 
-interface EPAccountForgotPasswordFormProviderProps {
+interface EPAccountPasswordRecoveryRequestFormProviderProps {
   children?: React.ReactNode;
   className?: string;
-  previewState?: AccountForgotPasswordPreviewState;
+  previewState?: AccountPasswordRecoveryRequestPreviewState;
 }
 
-interface EPAccountForgotPasswordFormProviderActions {
+interface EPAccountPasswordRecoveryRequestFormProviderActions {
   submit(): Promise<void>;
   sendAgain(): Promise<void>;
 }
@@ -89,34 +89,34 @@ const REQUIRED = "This field is required";
 const REQUIRED_FORM = "Please complete the required fields.";
 const RECOVERY_FAILED =
   "Password recovery could not be started. Please try again.";
-const PREVIEW_ERROR: AccountForgotPasswordFormError = {
+const PREVIEW_ERROR: AccountPasswordRecoveryRequestFormError = {
   code: "upstream_error",
   message: RECOVERY_FAILED,
 };
-const PREVIEW_INVALID: AccountForgotPasswordFormError = {
+const PREVIEW_INVALID: AccountPasswordRecoveryRequestFormError = {
   code: "invalid_input",
   message: REQUIRED_FORM,
 };
 
-function failure(err: unknown): AccountForgotPasswordFormError {
+function failure(err: unknown): AccountPasswordRecoveryRequestFormError {
   return {
     code: epIdentityErrorCode(err) ?? "upstream_error",
     message: err instanceof Error && err.message ? err.message : RECOVERY_FAILED,
   };
 }
 
-export const EPAccountForgotPasswordFormProvider = React.forwardRef<
-  EPAccountForgotPasswordFormProviderActions,
-  EPAccountForgotPasswordFormProviderProps
->(function EPAccountForgotPasswordFormProvider(props, ref) {
+export const EPAccountPasswordRecoveryRequestFormProvider = React.forwardRef<
+  EPAccountPasswordRecoveryRequestFormProviderActions,
+  EPAccountPasswordRecoveryRequestFormProviderProps
+>(function EPAccountPasswordRecoveryRequestFormProvider(props, ref) {
   const { children, className, previewState } = props;
   const inEditor = !!usePlasmicCanvasContext();
   const preview = useCanvasPreviewState(previewState);
   const identity = useEpIdentity();
   const [username, setUsernameState] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [status, setStatus] = useState<AccountForgotPasswordFormStatus>("idle");
-  const [error, setError] = useState<AccountForgotPasswordFormError | null>(
+  const [status, setStatus] = useState<AccountPasswordRecoveryRequestFormStatus>("idle");
+  const [error, setError] = useState<AccountPasswordRecoveryRequestFormError | null>(
     null
   );
   const submittingRef = useRef(false);
@@ -202,7 +202,7 @@ export const EPAccountForgotPasswordFormProvider = React.forwardRef<
   useImperativeHandle(ref, () => ({ submit, sendAgain }), [submit, sendAgain]);
 
   const canvasPreview = inEditor && preview !== "auto" && preview !== "idle";
-  const publishedStatus: AccountForgotPasswordFormStatus = canvasPreview
+  const publishedStatus: AccountPasswordRecoveryRequestFormStatus = canvasPreview
     ? preview === "submitting"
       ? "submitting"
       : preview === "submitted"
@@ -219,7 +219,7 @@ export const EPAccountForgotPasswordFormProvider = React.forwardRef<
   const publishedFieldError =
     canvasPreview && preview === "invalid" ? REQUIRED : fieldError;
 
-  const form = React.useMemo<AccountForgotPasswordFormContextValue>(
+  const form = React.useMemo<AccountPasswordRecoveryRequestFormContextValue>(
     () => ({
       username,
       fieldError: publishedFieldError,
@@ -238,8 +238,8 @@ export const EPAccountForgotPasswordFormProvider = React.forwardRef<
     ]
   );
 
-  const accountForgotPasswordFormData =
-    React.useMemo<AccountForgotPasswordFormData>(
+  const accountPasswordRecoveryRequestFormData =
+    React.useMemo<AccountPasswordRecoveryRequestFormData>(
       () => ({
         status: publishedStatus,
         isSubmitting: publishedStatus === "submitting",
@@ -249,23 +249,23 @@ export const EPAccountForgotPasswordFormProvider = React.forwardRef<
     );
 
   return (
-    <AccountForgotPasswordFormContext.Provider value={form}>
+    <AccountPasswordRecoveryRequestFormContext.Provider value={form}>
       <DataProvider
-        name="accountForgotPasswordFormData"
-        data={accountForgotPasswordFormData}
+        name="accountPasswordRecoveryRequestFormData"
+        data={accountPasswordRecoveryRequestFormData}
       >
-        <div className={className} data-ep-account-forgot-password-form="">
+        <div className={className} data-ep-account-password-recovery-request-form="">
           {children}
         </div>
       </DataProvider>
-    </AccountForgotPasswordFormContext.Provider>
+    </AccountPasswordRecoveryRequestFormContext.Provider>
   );
 });
 
-export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccountForgotPasswordFormProviderProps> =
+export const epAccountPasswordRecoveryRequestFormProviderMeta: CodeComponentMeta<EPAccountPasswordRecoveryRequestFormProviderProps> =
   {
-    name: "plasmic-commerce-ep-account-forgot-password-form-provider",
-    displayName: "EP Account Forgot Password Form Provider",
+    name: "plasmic-commerce-ep-account-password-recovery-request-form-provider",
+    displayName: "EP Account Password Recovery Request Form Provider",
     description:
       "Starts password recovery for a username. Upstream HTTP 201, 202, and 404 become a confirmation. Upstream HTTP 400 and 422 become a fixed error, not that confirmation. The integration store verified for this feature returned 202 for both a known and a nonexistent username. Other stores are not guaranteed to do the same. Wire a button to the Submit action. Does not set a new password, and does not publish the username. Recovery email delivery is owned by the host.",
     props: {
@@ -274,7 +274,7 @@ export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccoun
         defaultValue: [
           {
             type: "component",
-            name: "plasmic-commerce-ep-account-forgot-password-field",
+            name: "plasmic-commerce-ep-account-password-recovery-request-field",
           },
         ],
       },
@@ -297,7 +297,7 @@ export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccoun
     },
     providesData: true,
     importPath: "@elasticpath/plasmic-ep-commerce-elastic-path",
-    importName: "EPAccountForgotPasswordFormProvider",
+    importName: "EPAccountPasswordRecoveryRequestFormProvider",
     parentComponentName: "plasmic-commerce-ep-account-provider",
     refActions: {
       submit: {
@@ -315,14 +315,14 @@ export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccoun
     },
   };
 
-export function registerEPAccountForgotPasswordFormProvider(
+export function registerEPAccountPasswordRecoveryRequestFormProvider(
   loader?: Registerable,
-  customMeta?: CodeComponentMeta<EPAccountForgotPasswordFormProviderProps>
+  customMeta?: CodeComponentMeta<EPAccountPasswordRecoveryRequestFormProviderProps>
 ) {
   const doRegisterComponent: typeof registerComponent = (...args) =>
     loader ? loader.registerComponent(...args) : registerComponent(...args);
   doRegisterComponent(
-    EPAccountForgotPasswordFormProvider,
-    customMeta ?? epAccountForgotPasswordFormProviderMeta
+    EPAccountPasswordRecoveryRequestFormProvider,
+    customMeta ?? epAccountPasswordRecoveryRequestFormProviderMeta
   );
 }

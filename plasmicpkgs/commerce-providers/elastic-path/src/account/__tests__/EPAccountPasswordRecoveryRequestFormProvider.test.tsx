@@ -29,13 +29,13 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const {
-  EPAccountForgotPasswordFormProvider,
-  epAccountForgotPasswordFormProviderMeta,
-} = require("../EPAccountForgotPasswordFormProvider");
+  EPAccountPasswordRecoveryRequestFormProvider,
+  epAccountPasswordRecoveryRequestFormProviderMeta,
+} = require("../EPAccountPasswordRecoveryRequestFormProvider");
 const {
-  EPAccountForgotPasswordField,
-  epAccountForgotPasswordFieldMeta,
-} = require("../EPAccountForgotPasswordField");
+  EPAccountPasswordRecoveryRequestField,
+  epAccountPasswordRecoveryRequestFieldMeta,
+} = require("../EPAccountPasswordRecoveryRequestField");
 const { EPAccountProvider } = require("../EPAccountProvider");
 
 interface RecoveryActions {
@@ -55,7 +55,7 @@ function publishedAccount() {
 function publishedForm() {
   return JSON.parse(
     screen
-      .getByTestId("data-provider-accountForgotPasswordFormData")
+      .getByTestId("data-provider-accountPasswordRecoveryRequestFormData")
       .getAttribute("data-value")!
   );
 }
@@ -114,46 +114,46 @@ function Form({
   formRef: React.RefObject<RecoveryActions>;
 }) {
   return (
-    <EPAccountForgotPasswordFormProvider
+    <EPAccountPasswordRecoveryRequestFormProvider
       ref={formRef}
       previewState={previewState}
     >
-      <EPAccountForgotPasswordField inputType={inputType} />
-    </EPAccountForgotPasswordFormProvider>
+      <EPAccountPasswordRecoveryRequestField inputType={inputType} />
+    </EPAccountPasswordRecoveryRequestFormProvider>
   );
 }
 
-describe("EP Account Forgot Password registration", () => {
+describe("EP Account Password Recovery Request registration", () => {
   it("registers the provider under EP Account Provider with a submit action", () => {
-    expect(epAccountForgotPasswordFormProviderMeta).toMatchObject({
-      name: "plasmic-commerce-ep-account-forgot-password-form-provider",
-      displayName: "EP Account Forgot Password Form Provider",
-      importName: "EPAccountForgotPasswordFormProvider",
+    expect(epAccountPasswordRecoveryRequestFormProviderMeta).toMatchObject({
+      name: "plasmic-commerce-ep-account-password-recovery-request-form-provider",
+      displayName: "EP Account Password Recovery Request Form Provider",
+      importName: "EPAccountPasswordRecoveryRequestFormProvider",
       importPath: "@elasticpath/plasmic-ep-commerce-elastic-path",
       parentComponentName: "plasmic-commerce-ep-account-provider",
       providesData: true,
     });
     expect(
-      epAccountForgotPasswordFormProviderMeta.refActions?.submit
+      epAccountPasswordRecoveryRequestFormProviderMeta.refActions?.submit
     ).toMatchObject({
       displayName: "Submit",
       argTypes: [],
     });
     expect(
-      epAccountForgotPasswordFormProviderMeta.refActions?.sendAgain
+      epAccountPasswordRecoveryRequestFormProviderMeta.refActions?.sendAgain
     ).toMatchObject({
       displayName: "Send again",
       argTypes: [],
     });
-    const slot = epAccountForgotPasswordFormProviderMeta.props?.children as {
+    const slot = epAccountPasswordRecoveryRequestFormProviderMeta.props?.children as {
       type: string;
       defaultValue: { name: string }[];
     };
     expect(slot.type).toBe("slot");
     expect(slot.defaultValue.map((child) => child.name)).toEqual([
-      "plasmic-commerce-ep-account-forgot-password-field",
+      "plasmic-commerce-ep-account-password-recovery-request-field",
     ]);
-    const preview = epAccountForgotPasswordFormProviderMeta.props
+    const preview = epAccountPasswordRecoveryRequestFormProviderMeta.props
       ?.previewState as { options: { value: string }[] };
     expect(preview.options.map((option) => option.value)).toEqual([
       "auto",
@@ -166,14 +166,14 @@ describe("EP Account Forgot Password registration", () => {
   });
 
   it("registers a text-or-email username field under the provider", () => {
-    expect(epAccountForgotPasswordFieldMeta).toMatchObject({
-      name: "plasmic-commerce-ep-account-forgot-password-field",
-      displayName: "EP Account Forgot Password Field",
-      importName: "EPAccountForgotPasswordField",
+    expect(epAccountPasswordRecoveryRequestFieldMeta).toMatchObject({
+      name: "plasmic-commerce-ep-account-password-recovery-request-field",
+      displayName: "EP Account Password Recovery Request Field",
+      importName: "EPAccountPasswordRecoveryRequestField",
       parentComponentName:
-        "plasmic-commerce-ep-account-forgot-password-form-provider",
+        "plasmic-commerce-ep-account-password-recovery-request-form-provider",
     });
-    const inputType = epAccountForgotPasswordFieldMeta.props?.inputType as {
+    const inputType = epAccountPasswordRecoveryRequestFieldMeta.props?.inputType as {
       options: string[];
       defaultValue: string;
     };
@@ -182,7 +182,7 @@ describe("EP Account Forgot Password registration", () => {
   });
 });
 
-describe("EP Account Forgot Password form", () => {
+describe("EP Account Password Recovery Request form", () => {
   beforeEach(() => {
     mockUsePlasmicCanvasContext.mockReturnValue(false);
   });
@@ -206,7 +206,7 @@ describe("EP Account Forgot Password form", () => {
     });
     expect(
       screen
-        .getByTestId("data-provider-accountForgotPasswordFormData")
+        .getByTestId("data-provider-accountPasswordRecoveryRequestFormData")
         .getAttribute("data-value")
     ).not.toContain(USERNAME);
   });
@@ -347,8 +347,8 @@ describe("EP Account Forgot Password form", () => {
     const inputs = screen.getAllByLabelText("Username *") as HTMLInputElement[];
     expect(inputs).toHaveLength(2);
     expect(inputs[0].id).not.toBe(inputs[1].id);
-    expect(inputs[0].id.startsWith("ep-account-forgot-password-")).toBe(true);
-    expect(inputs[1].id.startsWith("ep-account-forgot-password-")).toBe(true);
+    expect(inputs[0].id.startsWith("ep-account-password-recovery-request-")).toBe(true);
+    expect(inputs[1].id.startsWith("ep-account-password-recovery-request-")).toBe(true);
     expect(inputs[0].labels?.[0]?.htmlFor).toBe(inputs[0].id);
     expect(inputs[1].labels?.[0]?.htmlFor).toBe(inputs[1].id);
   });

@@ -50,21 +50,21 @@ export {
   epAccountChangePasswordFieldMeta,
 } from "./EPAccountChangePasswordField";
 export {
-  EPAccountForgotPasswordFormProvider,
-  registerEPAccountForgotPasswordFormProvider,
-  epAccountForgotPasswordFormProviderMeta,
-} from "./EPAccountForgotPasswordFormProvider";
+  EPAccountPasswordRecoveryRequestFormProvider,
+  registerEPAccountPasswordRecoveryRequestFormProvider,
+  epAccountPasswordRecoveryRequestFormProviderMeta,
+} from "./EPAccountPasswordRecoveryRequestFormProvider";
 export type {
-  AccountForgotPasswordFormData,
-  AccountForgotPasswordFormError,
-  AccountForgotPasswordFormStatus,
-  AccountForgotPasswordPreviewState,
-} from "./EPAccountForgotPasswordFormProvider";
+  AccountPasswordRecoveryRequestFormData,
+  AccountPasswordRecoveryRequestFormError,
+  AccountPasswordRecoveryRequestFormStatus,
+  AccountPasswordRecoveryRequestPreviewState,
+} from "./EPAccountPasswordRecoveryRequestFormProvider";
 export {
-  EPAccountForgotPasswordField,
-  registerEPAccountForgotPasswordField,
-  epAccountForgotPasswordFieldMeta,
-} from "./EPAccountForgotPasswordField";
+  EPAccountPasswordRecoveryRequestField,
+  registerEPAccountPasswordRecoveryRequestField,
+  epAccountPasswordRecoveryRequestFieldMeta,
+} from "./EPAccountPasswordRecoveryRequestField";
 export {
   EPAccountGate,
   registerEPAccountGate,
