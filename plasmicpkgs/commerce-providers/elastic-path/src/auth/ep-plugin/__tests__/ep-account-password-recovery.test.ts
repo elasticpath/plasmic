@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { getCookieCache } from "better-auth/cookies";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EP_IDENTITY_ROUTES } from "../../../identity/operations";
 import { DEFAULT_HOST_ALLOWLIST } from "../../host-allowlist";
 import { EP_ACCOUNT_TOKEN_HEADER } from "../envelope";
 import { epPlugin } from "../ep-plugin";
@@ -25,7 +26,7 @@ const UPSTREAM_DETAIL = "upstream-detail-must-not-leak";
 const ACCOUNT_TOKEN = "account-token-must-not-leak";
 
 const PROFILE_COLLECTION = `${EP_HOST}/v2/authentication-realms/${REALM}/password-profiles`;
-const RECOVERY_PATH = "/ep/account/password/recovery/request";
+const RECOVERY_PATH = EP_IDENTITY_ROUTES.requestPasswordRecovery.path;
 const HANDLER_RECOVERY_URL = `http://localhost:3000/api/auth${RECOVERY_PATH}`;
 const HANDLER_CHANGE_URL =
   "http://localhost:3000/api/auth/ep/account/password/change";
@@ -577,7 +578,17 @@ describe("requesting password recovery", () => {
     expect(JSON.stringify(otpCalls()[0])).not.toContain(ACCOUNT_TOKEN);
   });
 
-  it("limits the recovery route to 3 requests per 60 seconds and leaves password change alone", async () => {
+  it("limits the registered recovery route to 3 requests per 60 seconds and leaves password change alone", async () => {
+    const plugin = epPlugin({
+      hostAllowlist: DEFAULT_HOST_ALLOWLIST,
+      clientId: EP_CLIENT_ID,
+      host: EP_HOST,
+      passwordProfileId: PROFILE,
+    });
+    const match = plugin.rateLimit![0].pathMatcher;
+    expect(match(EP_IDENTITY_ROUTES.requestPasswordRecovery.path)).toBe(true);
+    expect(match(EP_IDENTITY_ROUTES.changePassword.path)).toBe(false);
+
     const auth = buildAuth({ rateLimit: true });
     const cookies = await anonymous(auth);
     for (let attempt = 0; attempt < 4; attempt += 1) {

@@ -39,6 +39,7 @@ const {
 
 interface RecoveryActions {
   submit(): Promise<void>;
+  sendAgain(): Promise<void>;
 }
 
 const RECOVERY_URL = "/api/ep/ep/account/password/recovery/request";
@@ -129,6 +130,12 @@ describe("EP Account Forgot Password registration", () => {
       epAccountForgotPasswordFormProviderMeta.refActions?.submit
     ).toMatchObject({
       displayName: "Submit",
+      argTypes: [],
+    });
+    expect(
+      epAccountForgotPasswordFormProviderMeta.refActions?.sendAgain
+    ).toMatchObject({
+      displayName: "Send again",
       argTypes: [],
     });
     const slot = epAccountForgotPasswordFormProviderMeta.props?.children as {
@@ -237,6 +244,108 @@ describe("EP Account Forgot Password form", () => {
     expect(publishedForm().status).toBe("submitted");
   });
 
+  it("shows a username validation error on the field and clears it when the username changes", async () => {
+    installFetch({
+      status: 400,
+      body: {
+        code: "invalid_input",
+        message: "Enter a valid email address.",
+        detail: "raw-upstream-must-not-show",
+      },
+    });
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(publishedForm().error).toEqual({
+      code: "invalid_input",
+      message: "Enter a valid email address.",
+    });
+    expect(screen.getByText("Enter a valid email address.")).toBeTruthy();
+    expect(screen.queryByText("raw-upstream-must-not-show")).toBeNull();
+    fireEvent.change(input(), { target: { value: "other-name" } });
+    expect(screen.queryByText("Enter a valid email address.")).toBeNull();
+    expect(publishedForm()).toMatchObject({ status: "idle", error: null });
+  });
+
+  it("keeps an upstream failure on the form and off the field", async () => {
+    installFetch({
+      status: 502,
+      body: {
+        code: "upstream_error",
+        message: "Password recovery could not be started. Please try again.",
+      },
+    });
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(publishedForm().error.code).toBe("upstream_error");
+    expect(screen.queryByText(/could not be started/)).toBeNull();
+  });
+
+  it("gives each field instance its own id", () => {
+    const first = React.createRef<RecoveryActions>();
+    const second = React.createRef<RecoveryActions>();
+    render(
+      <>
+        <Form formRef={first} />
+        <Form formRef={second} />
+      </>
+    );
+    const inputs = screen.getAllByLabelText("Username *") as HTMLInputElement[];
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0].id).not.toBe(inputs[1].id);
+    expect(inputs[0].id.startsWith("ep-account-forgot-password-")).toBe(true);
+    expect(inputs[1].id.startsWith("ep-account-forgot-password-")).toBe(true);
+    expect(inputs[0].labels?.[0]?.htmlFor).toBe(inputs[0].id);
+    expect(inputs[1].labels?.[0]?.htmlFor).toBe(inputs[1].id);
+  });
+
+  it("does not repeat a confirmed username until send again", async () => {
+    const fetchMock = installFetch();
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(1);
+    await act(async () => {
+      await formRef.current!.sendAgain();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(2);
+    expect(JSON.parse(fetchMock.recoveryCalls()[1].init.body as string)).toEqual(
+      { username: USERNAME }
+    );
+    expect(publishedForm().status).toBe("submitted");
+  });
+
+  it("ignores send again while the first request is in flight", async () => {
+    const fetchMock = installFetch({ hang: true });
+    const formRef = React.createRef<RecoveryActions>();
+    render(<Form formRef={formRef} />);
+    fireEvent.change(input(), { target: { value: USERNAME } });
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => {
+      first = formRef.current!.submit();
+      await formRef.current!.sendAgain();
+    });
+    expect(fetchMock.recoveryCalls()).toHaveLength(1);
+    await act(async () => {
+      fetchMock.release();
+      await first;
+    });
+    expect(publishedForm().status).toBe("submitted");
+  });
+
   it("publishes a safe error and does not confirm", async () => {
     installFetch({
       status: 502,
@@ -310,8 +419,12 @@ describe("EP Account Forgot Password form", () => {
       expect(publishedForm().status).toBe(status);
       expect(publishedForm().isSubmitting).toBe(submitting);
       if (preview === "invalid") {
-        expect(publishedForm().error.code).toBe("invalid_input");
-        expect(screen.getByText("Enter a valid username.")).toBeTruthy();
+        expect(publishedForm().error).toEqual({
+          code: "invalid_input",
+          message: "Please complete the required fields.",
+        });
+        expect(screen.getByText("This field is required")).toBeTruthy();
+        expect(screen.queryByText(/email/i)).toBeNull();
       }
     }
   );

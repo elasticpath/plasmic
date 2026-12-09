@@ -74,6 +74,18 @@ async function discard(response: Response): Promise<void> {
   await response.text().catch(() => "");
 }
 
+function passwordProfileUrl(input: {
+  host: string;
+  realmId: string;
+  passwordProfileId: string;
+}): string {
+  return (
+    `${input.host}/v2/authentication-realms/${encodeURIComponent(
+      input.realmId
+    )}` + `/password-profiles/${encodeURIComponent(input.passwordProfileId)}`
+  );
+}
+
 /**
  * The configured profile's username rule and whether recovery requests are enabled.
  *
@@ -86,11 +98,7 @@ export async function readPasswordProfileRecoverySettings(input: {
   realmId: string;
   passwordProfileId: string;
 }): Promise<{ usernameFormat: "email" | "any" }> {
-  const url =
-    `${input.host}/v2/authentication-realms/${encodeURIComponent(
-      input.realmId
-    )}` +
-    `/password-profiles/${encodeURIComponent(input.passwordProfileId)}`;
+  const url = passwordProfileUrl(input);
 
   let response: Response;
   try {
@@ -138,12 +146,7 @@ export async function requestResetPasswordOtp(input: {
   passwordProfileId: string;
   username: string;
 }): Promise<void> {
-  const url =
-    `${input.host}/v2/authentication-realms/${encodeURIComponent(
-      input.realmId
-    )}` +
-    `/password-profiles/${encodeURIComponent(input.passwordProfileId)}` +
-    "/one-time-password-token-request";
+  const url = `${passwordProfileUrl(input)}/one-time-password-token-request`;
 
   let response: Response;
   try {

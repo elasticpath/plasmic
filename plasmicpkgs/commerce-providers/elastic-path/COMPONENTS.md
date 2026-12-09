@@ -887,7 +887,9 @@ The browser calls `identity.requestPasswordRecovery({ username })`, which posts 
 
 **Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, while a request is in progress, or again for a username that just received a confirmation. An empty username publishes `invalid_input` and does not call. Success leaves the username in the input and sets `submitted`.
 
-**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` / `Password recovery could not be started. Please try again.` `invalid` publishes `invalid_input` / `Enter a valid username.` The canvas does not call `identity.requestPasswordRecovery()`.
+**Send again** is a second ref action with no arguments. It requests recovery for the current username even after a confirmation, so the shopper does not have to edit the field. It still does nothing in the Studio canvas or while a request is in progress. A second click of Submit after success does not send another request.
+
+**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` / `Password recovery could not be started. Please try again.` `invalid` publishes the empty-username messages: field `This field is required` and form `invalid_input` / `Please complete the required fields.` It does not name an email rule, because a profile may accept any username. The canvas does not call `identity.requestPasswordRecovery()`.
 
 ### EPAccountForgotPasswordField
 

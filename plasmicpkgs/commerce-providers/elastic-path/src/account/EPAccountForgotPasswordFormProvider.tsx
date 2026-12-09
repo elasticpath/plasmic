@@ -80,6 +80,7 @@ interface EPAccountForgotPasswordFormProviderProps {
 
 interface EPAccountForgotPasswordFormProviderActions {
   submit(): Promise<void>;
+  sendAgain(): Promise<void>;
 }
 
 const REQUIRED = "This field is required";
@@ -92,7 +93,7 @@ const PREVIEW_ERROR: AccountForgotPasswordFormError = {
 };
 const PREVIEW_INVALID: AccountForgotPasswordFormError = {
   code: "invalid_input",
-  message: "Enter a valid username.",
+  message: REQUIRED_FORM,
 };
 
 function failure(err: unknown): AccountForgotPasswordFormError {
@@ -127,52 +128,76 @@ export const EPAccountForgotPasswordFormProvider = React.forwardRef<
     };
   }, []);
 
-  const setUsername = useCallback((value: string) => {
-    setUsernameState(value);
-    setFieldError(null);
-    if (
-      confirmedUsernameRef.current !== null &&
-      value.trim() !== confirmedUsernameRef.current
-    ) {
-      confirmedUsernameRef.current = null;
-      setStatus("idle");
+  const setUsername = useCallback(
+    (value: string) => {
+      setUsernameState(value);
+      setFieldError(null);
+      if (
+        confirmedUsernameRef.current !== null &&
+        value.trim() !== confirmedUsernameRef.current
+      ) {
+        confirmedUsernameRef.current = null;
+        setStatus("idle");
+        setError(null);
+        return;
+      }
+      if (error?.code === "invalid_input") {
+        setError(null);
+        setStatus("idle");
+      }
+    },
+    [error]
+  );
+
+  const requestRecovery = useCallback(
+    async (allowConfirmedRepeat: boolean) => {
+      if (inEditor) return;
+      if (submittingRef.current) return;
+      const trimmed = username.trim();
+      if (trimmed.length === 0) {
+        setFieldError(REQUIRED);
+        setStatus("error");
+        setError({ code: "invalid_input", message: REQUIRED_FORM });
+        return;
+      }
+      if (!allowConfirmedRepeat && confirmedUsernameRef.current === trimmed) {
+        return;
+      }
+
+      submittingRef.current = true;
+      setStatus("submitting");
       setError(null);
-    }
-  }, []);
-
-  const submit = useCallback(async () => {
-    if (inEditor) return;
-    if (submittingRef.current) return;
-    const trimmed = username.trim();
-    if (trimmed.length === 0) {
-      setFieldError(REQUIRED);
-      setStatus("error");
-      setError({ code: "invalid_input", message: REQUIRED_FORM });
-      return;
-    }
-    if (confirmedUsernameRef.current === trimmed) return;
-
-    submittingRef.current = true;
-    setStatus("submitting");
-    setError(null);
-    setFieldError(null);
-    try {
-      await identity.requestPasswordRecovery({ username: trimmed });
-    } catch (err) {
+      setFieldError(null);
+      try {
+        await identity.requestPasswordRecovery({ username: trimmed });
+      } catch (err) {
+        if (!mountedRef.current) return;
+        const next = failure(err);
+        setStatus("error");
+        setError(next);
+        if (next.code === "invalid_input") setFieldError(next.message);
+        submittingRef.current = false;
+        return;
+      }
       if (!mountedRef.current) return;
-      setStatus("error");
-      setError(failure(err));
+      confirmedUsernameRef.current = trimmed;
+      setStatus("submitted");
+      setError(null);
       submittingRef.current = false;
-      return;
-    }
-    if (!mountedRef.current) return;
-    confirmedUsernameRef.current = trimmed;
-    setStatus("submitted");
-    setError(null);
-    submittingRef.current = false;
-  }, [inEditor, username, identity]);
+    },
+    [inEditor, username, identity]
+  );
 
-  useImperativeHandle(ref, () => ({ submit }), [submit]);
+  const submit = useCallback(
+    () => requestRecovery(false),
+    [requestRecovery]
+  );
+  const sendAgain = useCallback(
+    () => requestRecovery(true),
+    [requestRecovery]
+  );
+
+  useImperativeHandle(ref, () => ({ submit, sendAgain }), [submit, sendAgain]);
 
   const canvasPreview = inEditor && preview !== "auto" && preview !== "idle";
   const publishedStatus: AccountForgotPasswordFormStatus = canvasPreview
@@ -190,7 +215,7 @@ export const EPAccountForgotPasswordFormProvider = React.forwardRef<
         : null
     : error;
   const publishedFieldError =
-    canvasPreview && preview === "invalid" ? PREVIEW_INVALID.message : fieldError;
+    canvasPreview && preview === "invalid" ? REQUIRED : fieldError;
 
   const form = React.useMemo<AccountForgotPasswordFormContextValue>(
     () => ({
@@ -265,7 +290,7 @@ export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccoun
         displayName: "Preview State",
         advanced: true,
         description:
-          "Studio only. Auto and idle follow the form. The other values force that status on the canvas, with a fixed safe message for Error and Invalid username. The canvas does not request password recovery. Published pages ignore this.",
+          "Studio only. Auto and idle follow the form. The other values force that status on the canvas. Error uses the fixed recovery failure. Invalid uses the empty-username messages, not a profile-specific format rule. The canvas does not request password recovery. Published pages ignore this.",
       },
     },
     providesData: true,
@@ -277,6 +302,12 @@ export const epAccountForgotPasswordFormProviderMeta: CodeComponentMeta<EPAccoun
         displayName: "Submit",
         description:
           "Request password recovery for the username. No-op in the Studio canvas, while a request is already in progress, and again for a username that was just confirmed.",
+        argTypes: [],
+      },
+      sendAgain: {
+        displayName: "Send again",
+        description:
+          "Request recovery again for the current username, including one that was just confirmed. No-op in the Studio canvas and while a request is already in progress.",
         argTypes: [],
       },
     },

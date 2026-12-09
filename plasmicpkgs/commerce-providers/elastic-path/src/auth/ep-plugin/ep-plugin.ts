@@ -14,7 +14,10 @@ import {
   SECURE_COOKIE_PREFIX,
 } from "better-auth/cookies";
 import type { BetterAuthPlugin } from "better-auth";
-import { epIdentityPayload } from "../../identity/operations";
+import {
+  EP_IDENTITY_ROUTES,
+  epIdentityPayload,
+} from "../../identity/operations";
 import type {
   EpAccountLoginRequest,
   EpAccountRegisterRequest,
@@ -469,6 +472,7 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
   // One discovery per auth instance. The realm and its profiles are store
   // configuration, so re-reading them on every sign-in buys nothing.
   let discoveredProfile: Promise<string> | null = null;
+  const recoveryPath = EP_IDENTITY_ROUTES.requestPasswordRecovery.path;
 
   function passwordProfileId(host: string, implicitToken: string) {
     if (options.passwordProfileId) {
@@ -1690,7 +1694,7 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
       ),
 
       epAccountRequestPasswordRecovery: createAuthEndpoint(
-        "/ep/account/password/recovery/request",
+        recoveryPath,
         { method: "POST" },
         async (ctx) => {
           const existing = await readExistingSession(ctx);
@@ -1789,7 +1793,7 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
     rateLimit: [
       {
         pathMatcher(path) {
-          return path === "/ep/account/password/recovery/request";
+          return path === recoveryPath;
         },
         window: 60,
         max: 3,

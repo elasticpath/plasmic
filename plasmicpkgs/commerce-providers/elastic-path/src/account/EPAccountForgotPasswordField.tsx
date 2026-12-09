@@ -25,7 +25,7 @@ export function EPAccountForgotPasswordField(
   const { className, label = "Username", inputType = "text" } = props;
   const inEditor = !!usePlasmicCanvasContext();
   const form = useAccountForgotPasswordForm();
-  const id = "ep-account-forgot-password-username";
+  const id = `ep-account-forgot-password-${React.useId()}`;
   const error = form.fieldError;
   const locked = inEditor || form.status === "submitting";
 
