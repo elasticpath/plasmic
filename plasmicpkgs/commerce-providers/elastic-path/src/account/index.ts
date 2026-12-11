@@ -50,6 +50,22 @@ export {
   epAccountChangePasswordFieldMeta,
 } from "./EPAccountChangePasswordField";
 export {
+  EPAccountPasswordRecoveryRequestFormProvider,
+  registerEPAccountPasswordRecoveryRequestFormProvider,
+  epAccountPasswordRecoveryRequestFormProviderMeta,
+} from "./EPAccountPasswordRecoveryRequestFormProvider";
+export type {
+  AccountPasswordRecoveryRequestFormData,
+  AccountPasswordRecoveryRequestFormError,
+  AccountPasswordRecoveryRequestFormStatus,
+  AccountPasswordRecoveryRequestPreviewState,
+} from "./EPAccountPasswordRecoveryRequestFormProvider";
+export {
+  EPAccountPasswordRecoveryRequestField,
+  registerEPAccountPasswordRecoveryRequestField,
+  epAccountPasswordRecoveryRequestFieldMeta,
+} from "./EPAccountPasswordRecoveryRequestField";
+export {
   EPAccountGate,
   registerEPAccountGate,
   epAccountGateMeta,

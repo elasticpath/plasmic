@@ -129,6 +129,30 @@ export type AccountOrderHistoryStatus = "loading" | "ready" | "empty" | "error";
 export type AccountOrderPreviewState = "auto" | "withOrders" | "empty" | "loading" | "error" | "noSelectedAccount" | "lapsed" | "firstPage" | "middlePage" | "lastPage";
 
 // @public (undocumented)
+export interface AccountPasswordRecoveryRequestFormData {
+    // (undocumented)
+    error: AccountPasswordRecoveryRequestFormError | null;
+    // (undocumented)
+    isSubmitting: boolean;
+    // (undocumented)
+    status: AccountPasswordRecoveryRequestFormStatus;
+}
+
+// @public (undocumented)
+export interface AccountPasswordRecoveryRequestFormError {
+    // (undocumented)
+    code: string;
+    // (undocumented)
+    message: string;
+}
+
+// @public (undocumented)
+export type AccountPasswordRecoveryRequestFormStatus = "idle" | "submitting" | "submitted" | "error";
+
+// @public (undocumented)
+export type AccountPasswordRecoveryRequestPreviewState = "auto" | "idle" | "submitting" | "submitted" | "error" | "invalid";
+
+// @public (undocumented)
 export type AccountPreviewState = "auto" | AccountState;
 
 // @public (undocumented)
@@ -986,6 +1010,18 @@ export const epAccountOrdersProviderMeta: CodeComponentMeta<EPAccountOrdersProvi
 export type EpAccountOrderStatus = "complete" | "incomplete" | "cancelled" | "processing";
 
 // @public (undocumented)
+export function EPAccountPasswordRecoveryRequestField(props: EPAccountPasswordRecoveryRequestFieldProps): React_2.JSX.Element;
+
+// @public (undocumented)
+export const epAccountPasswordRecoveryRequestFieldMeta: CodeComponentMeta<EPAccountPasswordRecoveryRequestFieldProps>;
+
+// @public (undocumented)
+export const EPAccountPasswordRecoveryRequestFormProvider: React_2.ForwardRefExoticComponent<EPAccountPasswordRecoveryRequestFormProviderProps & React_2.RefAttributes<EPAccountPasswordRecoveryRequestFormProviderActions>>;
+
+// @public (undocumented)
+export const epAccountPasswordRecoveryRequestFormProviderMeta: CodeComponentMeta<EPAccountPasswordRecoveryRequestFormProviderProps>;
+
+// @public (undocumented)
 export function EPAccountProfileField(props: EPAccountProfileFieldProps): React_2.JSX.Element | null;
 
 // @public (undocumented)
@@ -1026,6 +1062,15 @@ export const EPAccountRegistrationFormProvider: React_2.ForwardRefExoticComponen
 
 // @public (undocumented)
 export const epAccountRegistrationFormProviderMeta: CodeComponentMeta<EPAccountRegistrationFormProviderProps>;
+
+// @public
+export interface EpAccountRequestPasswordRecoveryRequest {
+    // (undocumented)
+    username: string;
+}
+
+// @public
+export type EpAccountRequestPasswordRecoveryResult = Record<string, never>;
 
 // @public (undocumented)
 export interface EpAccountRosterRequest {
@@ -1537,6 +1582,11 @@ export interface EpIdentityOperations {
     register: {
         request: EpAccountRegisterRequest;
         response: EpAccountLoginResult;
+    };
+    // (undocumented)
+    requestPasswordRecovery: {
+        request: EpAccountRequestPasswordRecoveryRequest;
+        response: EpAccountRequestPasswordRecoveryResult;
     };
     // (undocumented)
     rollAccount: {
@@ -2228,6 +2278,12 @@ export function registerEPAccountOrderList(loader?: Registerable, customMeta?: C
 
 // @public (undocumented)
 export function registerEPAccountOrdersProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountOrdersProviderProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountPasswordRecoveryRequestField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountPasswordRecoveryRequestFieldProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountPasswordRecoveryRequestFormProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountPasswordRecoveryRequestFormProviderProps>): void;
 
 // @public (undocumented)
 export function registerEPAccountProfileField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountProfileFieldProps>): void;

@@ -14,7 +14,10 @@ import {
   SECURE_COOKIE_PREFIX,
 } from "better-auth/cookies";
 import type { BetterAuthPlugin } from "better-auth";
-import { epIdentityPayload } from "../../identity/operations";
+import {
+  EP_IDENTITY_ROUTES,
+  epIdentityPayload,
+} from "../../identity/operations";
 import type {
   EpAccountLoginRequest,
   EpAccountRegisterRequest,
@@ -73,6 +76,16 @@ import {
   updateAccountMemberPassword,
   verifyAccountMemberPassword,
 } from "./account-password";
+import {
+  PasswordRecoveryError,
+  RECOVERY_BODY_MESSAGE,
+  RECOVERY_UNAVAILABLE_MESSAGE,
+  RECOVERY_UPSTREAM_MESSAGE,
+  assertUsernameFormat,
+  parsePasswordRecoveryBody,
+  readPasswordProfileRecoverySettings,
+  requestResetPasswordOtp,
+} from "./account-password-recovery";
 import {
   AccountAuthenticationSettingsError,
   AccountMemberReadError,
@@ -459,6 +472,7 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
   // One discovery per auth instance. The realm and its profiles are store
   // configuration, so re-reading them on every sign-in buys nothing.
   let discoveredProfile: Promise<string> | null = null;
+  const recoveryPath = EP_IDENTITY_ROUTES.requestPasswordRecovery.path;
 
   function passwordProfileId(host: string, implicitToken: string) {
     if (options.passwordProfileId) {
@@ -1675,6 +1689,74 @@ export function epPlugin(options: EpPluginOptions): BetterAuthPlugin {
               );
             }
             return jsonError("upstream_error", 502, PASSWORD_UPSTREAM_MESSAGE);
+          }
+        }
+      ),
+
+      epAccountRequestPasswordRecovery: createAuthEndpoint(
+        recoveryPath,
+        { method: "POST" },
+        async (ctx) => {
+          const existing = await readExistingSession(ctx);
+          if (!existing?.user || !existing?.session) return noSessionError();
+
+          const parsed = parsePasswordRecoveryBody(ctx.body);
+          if (!parsed.ok) {
+            return jsonError("invalid_input", 400, RECOVERY_BODY_MESSAGE);
+          }
+
+          const session = sessionWithLapseApplied(existing.session);
+          if (
+            typeof session.epAccessToken !== "string" ||
+            !session.epAccessToken ||
+            typeof session.epHost !== "string" ||
+            !session.epHost
+          ) {
+            return jsonError("upstream_error", 502, RECOVERY_UPSTREAM_MESSAGE);
+          }
+
+          try {
+            const realmId = await readAuthenticationRealmId({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+            });
+            const profileId = await passwordProfileId(
+              session.epHost,
+              session.epAccessToken
+            );
+            const settings = await readPasswordProfileRecoverySettings({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+              realmId,
+              passwordProfileId: profileId,
+            });
+            assertUsernameFormat(parsed.username, settings.usernameFormat);
+            await requestResetPasswordOtp({
+              host: session.epHost,
+              implicitToken: session.epAccessToken,
+              realmId,
+              passwordProfileId: profileId,
+              username: parsed.username,
+            });
+            return ctx.json(
+              epIdentityPayload("requestPasswordRecovery", {})
+            );
+          } catch (err) {
+            if (err instanceof PasswordRecoveryError) {
+              return jsonError(err.code, err.status, err.message);
+            }
+            if (
+              err instanceof EpAccountTokenError &&
+              (err.code === "password_profile_unresolved" ||
+                err.code === "password_profile_ambiguous")
+            ) {
+              return jsonError(
+                "password_profile_unavailable",
+                502,
+                RECOVERY_UNAVAILABLE_MESSAGE
+              );
+            }
+            return jsonError("upstream_error", 502, RECOVERY_UPSTREAM_MESSAGE);
           }
         }
       ),

@@ -192,6 +192,25 @@ removed component or a removed published prop. All are empty instead.
 
 ### Added
 
+`identity.requestPasswordRecovery({ username })` and
+`POST /ep/account/password/recovery/request` ask Elastic Path to start
+password recovery for that username. The shopper session is required. An
+account member is not. The server uses the configured password profile,
+including a single discovered profile, and `username_format`. Upstream HTTP
+201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400, 422, and
+429 become a fixed `upstream_error`, not that confirmation. The integration
+store verified for this feature returned 202 for both a known and a
+nonexistent username. Other stores are not guaranteed to do the same. The
+one-time password is not returned. This does not set a new password and does
+not deliver the recovery message. The host's integration does. This package
+does not rate-limit the route. The host limits requests per verified client
+IP at the gateway, and per username in its route handler. A username the host
+limits receives the same public `{}` confirmation. Studio components are
+**EP Account Password Recovery Request Form Provider** and **EP Account
+Password Recovery Request Field**. Studio Canvas does not send a request.
+Studio Live Preview can. **Send again** requests recovery again for a
+username that Submit would leave confirmed.
+
 Every root export is also its own entry point, named after the export, such
 as `@elasticpath/plasmic-ep-commerce-elastic-path/EPProductGrid`.
 `./exports-map.json` lists them all. A loader that rewrites root imports into

@@ -29,6 +29,8 @@ export type {
   EpAccountOrderStatus,
   EpAccountChangePasswordRequest,
   EpAccountChangePasswordResult,
+  EpAccountRequestPasswordRecoveryRequest,
+  EpAccountRequestPasswordRecoveryResult,
   EpAccountLoginRequest,
   EpAccountLoginResult,
   EpAccountMemberResult,

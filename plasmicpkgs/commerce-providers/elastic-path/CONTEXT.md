@@ -175,8 +175,22 @@ the shopper session has expired, and the identity client does not clear it.
 The other refusals are `invalid_input`, `no_session`, `no_account_member`,
 `no_account_credential`, `account_lapsed`, `password_rejected`,
 `password_profile_unavailable`, and `upstream_error`. SSO-managed passwords,
-and any recovery or reset flow, are outside this.
+and any reset flow, are outside this.
 _Avoid_: logout, session revocation, forgot-password, recovery email
+
+**Password recovery request**:
+A shopper asking Elastic Path to start password recovery for a username.
+`identity.requestPasswordRecovery({ username })` posts that one nonempty
+string to `/ep/account/password/recovery/request`. The shopper session is
+required. An account member is not. The server chooses the realm and password
+profile, checks `username_format` and `enable_one_time_password_token`, and
+requests a one-time password with purpose `reset_password`. Upstream HTTP
+201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422
+become a fixed `upstream_error`, not that confirmation. The integration store
+verified for this feature returned 202 for both a known and a nonexistent
+username. Other stores are not guaranteed to do the same. It does not redeem
+the code or change the password. The host delivers the recovery message.
+_Avoid_: password change, reset password, webhook
 
 **Selected account**:
 The organisation the account member is currently acting for, chosen from the
