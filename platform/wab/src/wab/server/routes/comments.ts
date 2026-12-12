@@ -1,4 +1,4 @@
-import { toOpaque } from "@/wab/commons/types";
+import { toTagged } from "@/wab/commons/types";
 import {
   commitTransaction,
   getUser,
@@ -20,7 +20,7 @@ import {
   ThreadCommentData,
 } from "@/wab/shared/ApiSchema";
 import { parseProjectBranchId } from "@/wab/shared/ApiSchemaUtil";
-import { ensureType, uncheckedCast, withoutNils } from "@/wab/shared/common";
+import { ensureType, isNonNil, uncheckedCast } from "@/wab/shared/common";
 import express from "express";
 import { Request, Response } from "express-serve-static-core";
 import { uniq } from "lodash";
@@ -30,39 +30,39 @@ export function addCommentsRoutes(app: express.Application) {
   app.post("/api/v1/comments/:projectBranchId", postRootCommentInProject);
   app.post(
     "/api/v1/comments/:projectBranchId/thread/:threadId",
-    postCommentInThread
+    postCommentInThread,
   );
   app.put("/api/v1/comments/:projectBranchId/comment/:commentId", editComment);
   app.put(
     "/api/v1/comments/:projectBranchId/thread/:commentThreadId",
-    editThread
+    editThread,
   );
   app.delete(
     "/api/v1/comments/:projectBranchId/comment/:commentId",
-    deleteCommentInProject
+    deleteCommentInProject,
   );
   app.delete(
     "/api/v1/comments/:projectBranchId/thread/:threadId",
-    deleteThreadInProject
+    deleteThreadInProject,
   );
   app.post(
     "/api/v1/comments/:projectBranchId/comment/:commentId/reactions",
-    addReactionToComment
+    addReactionToComment,
   );
   app.delete(
     "/api/v1/comments/:projectBranchId/reactions/:reactionId",
-    removeReactionFromComment
+    removeReactionFromComment,
   );
   app.put(
     "/api/v1/comments/:projectBranchId/notification-settings",
-    updateNotificationSettings
+    updateNotificationSettings,
   );
 }
 
 async function getCommentsForProject(req: Request, res: Response) {
   const mgr = userDbMgr(req);
   const { projectId, branchId } = parseProjectBranchId(
-    req.params.projectBranchId
+    req.params.projectBranchId,
   );
 
   // Ensure the user has access to the project
@@ -71,19 +71,19 @@ async function getCommentsForProject(req: Request, res: Response) {
   const threads = await mgr.getThreadsForProject({ projectId, branchId });
   const reactions = await mgr.getReactionsForComments(threads);
   const selfNotificationSettings = req.user
-    ? await mgr.tryGetNotificationSettings(req.user.id, toOpaque(projectId))
+    ? await mgr.tryGetNotificationSettings(req.user.id, toTagged(projectId))
     : undefined;
 
   const permissions = await mgr.getPermissionsForProject(projectId);
   const projectUsers = getUniqueUsersWithCommentAccess(permissions);
   const usersIds = uniq(
-    withoutNils([
+    [
       ...threads.map((c) => c.createdById),
       ...reactions.map((r) => r.createdById),
-    ])
+    ].filter(isNonNil),
   );
   const commentUsers = await mgr.getUsersById(usersIds);
-  const users = uniq(withoutNils([...commentUsers, ...projectUsers]));
+  const users = uniq([...commentUsers, ...projectUsers].filter(isNonNil));
 
   res.json(
     ensureType<GetCommentsResponse>({
@@ -91,13 +91,13 @@ async function getCommentsForProject(req: Request, res: Response) {
       reactions,
       selfNotificationSettings,
       users,
-    })
+    }),
   );
 }
 
 async function postRootCommentInProject(req: Request, res: Response) {
   const { projectId, branchId } = parseProjectBranchId(
-    req.params.projectBranchId
+    req.params.projectBranchId,
   );
 
   await startTransaction(req, async () => {
@@ -115,7 +115,7 @@ async function postRootCommentInProject(req: Request, res: Response) {
         commentThreadId,
         location,
         body,
-      }
+      },
     );
 
     return commitTransaction();
@@ -132,7 +132,7 @@ async function postRootCommentInProject(req: Request, res: Response) {
 
 async function postCommentInThread(req: Request, res: Response) {
   const { projectId, branchId } = parseProjectBranchId(
-    req.params.projectBranchId
+    req.params.projectBranchId,
   );
   const threadId = req.params.threadId as CommentThreadId;
 
@@ -149,7 +149,7 @@ async function postCommentInThread(req: Request, res: Response) {
         id,
         threadId,
         body,
-      }
+      },
     );
 
     return commitTransaction();
@@ -166,7 +166,7 @@ async function postCommentInThread(req: Request, res: Response) {
 
 async function deleteCommentInProject(req: Request, res: Response) {
   const { projectId, branchId } = parseProjectBranchId(
-    req.params.projectBranchId
+    req.params.projectBranchId,
   );
   const commentId = req.params.commentId as CommentId;
 
@@ -192,7 +192,7 @@ async function deleteCommentInProject(req: Request, res: Response) {
 
 async function deleteThreadInProject(req: Request, res: Response) {
   const { projectId, branchId } = parseProjectBranchId(
-    req.params.projectBranchId
+    req.params.projectBranchId,
   );
   const threadId = req.params.threadId as CommentThreadId;
 
@@ -226,7 +226,7 @@ async function addReactionToComment(req: Request, res: Response) {
     // Ensure the user has access to the project
     await mgr.getProjectById(projectId);
 
-    await mgr.addCommentReaction(id, toOpaque(req.params.commentId), data);
+    await mgr.addCommentReaction(id, toTagged(req.params.commentId), data);
 
     return commitTransaction();
   });
@@ -249,7 +249,7 @@ async function removeReactionFromComment(req: Request, res: Response) {
     // Ensure the user has access to the project
     await mgr.getProjectById(projectId);
 
-    await mgr.removeCommentReaction(toOpaque(req.params.reactionId));
+    await mgr.removeCommentReaction(toTagged(req.params.reactionId));
 
     return commitTransaction();
   });
@@ -325,8 +325,8 @@ async function updateNotificationSettings(req: Request, res: Response) {
 
     await mgr.updateNotificationSettings(
       getUser(req).id,
-      toOpaque(projectId),
-      settings
+      toTagged(projectId),
+      settings,
     );
 
     return commitTransaction();

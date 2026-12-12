@@ -1,42 +1,19 @@
 import { getFormattedRange } from "@/wab/client/components/analytics/utils";
 import { useApi } from "@/wab/client/contexts/AppContexts";
-import { omitNils } from "@/wab/shared/common";
 import { ApiAnalyticsQueryType, TeamId } from "@/wab/shared/ApiSchema";
-import { Moment } from "moment";
+import { omitNils } from "@/wab/shared/common";
+import { localTimeZone } from "@/wab/shared/utils/date-utils";
+import { Dayjs } from "dayjs";
 import useSWR from "swr";
 
 const REFRESH_INTERVAL = 30000;
-
-export function useTeamAnalytics(
-  teamId: string,
-  opts: {
-    from: string;
-    to: string;
-  }
-) {
-  const api = useApi();
-  const search = new URLSearchParams(opts);
-  const { data: teamAnalytics } = useSWR(
-    `team-analytics/${teamId}/${search.toString()}`,
-    async () => {
-      const result = await api.getTeamAnalytics(teamId, {
-        ...opts,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      });
-      return result;
-    },
-    { refreshInterval: REFRESH_INTERVAL }
-  );
-
-  return teamAnalytics;
-}
 
 export function useAnalyticsData(opts: {
   teamId: string;
   projectId?: string;
   componentId?: string;
-  from?: Moment;
-  to?: Moment;
+  from?: Dayjs;
+  to?: Dayjs;
   splitId?: string;
   period?: string;
   type: ApiAnalyticsQueryType;
@@ -56,7 +33,7 @@ export function useAnalyticsData(opts: {
     omitNils({
       ...opts,
       period,
-    })
+    }),
   );
   const { data: analyticsData } = useSWR(
     `analytics-data/${key}`,
@@ -67,9 +44,9 @@ export function useAnalyticsData(opts: {
       const { from: formattedFrom, to: formattedTo } = getFormattedRange(
         from,
         to,
-        period as "day" | "month"
+        period as "day" | "month",
       );
-      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const timezone = localTimeZone();
       if (!projectId) {
         const result = await api.getTeamAnalytics(teamId, {
           from: formattedFrom,
@@ -90,14 +67,14 @@ export function useAnalyticsData(opts: {
       });
       return analyticsResult;
     },
-    { refreshInterval: REFRESH_INTERVAL }
+    { refreshInterval: REFRESH_INTERVAL },
   );
   return analyticsData;
 }
 
 export function useProjectAnalyticsMeta(
   teamId: string,
-  projectId: string | undefined
+  projectId: string | undefined,
 ) {
   const api = useApi();
   const { data: projectAnalyticsMeta } = useSWR(
@@ -109,7 +86,7 @@ export function useProjectAnalyticsMeta(
       const result = await api.getProjectAnalayticsMeta(teamId, projectId);
       return result;
     },
-    { refreshInterval: REFRESH_INTERVAL }
+    { refreshInterval: REFRESH_INTERVAL },
   );
   return projectAnalyticsMeta;
 }
@@ -122,7 +99,7 @@ export function useTeamProjects(teamId: string) {
       const result = await api.listTeamProjects(teamId as TeamId);
       return result.projects;
     },
-    { refreshInterval: REFRESH_INTERVAL }
+    { refreshInterval: REFRESH_INTERVAL },
   );
   return projects;
 }

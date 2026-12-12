@@ -2,16 +2,11 @@ import { DeepReadonly } from "@/wab/commons/types";
 import { Bundle, BundledInst, UnsafeBundle } from "@/wab/shared/bundles";
 import {
   assert,
-  check,
-  coalesce,
   ensure,
   ensureInstance,
-  filterFalsy,
   isLiteralObject,
   maybe,
   mkShortId,
-  tuple,
-  withoutNils,
   xSetDefault,
 } from "@/wab/shared/common";
 import { DEVFLAGS } from "@/wab/shared/devflags";
@@ -19,17 +14,18 @@ import { InstUtil } from "@/wab/shared/model/InstUtil";
 import * as classesModule from "@/wab/shared/model/classes";
 import { meta } from "@/wab/shared/model/classes-metas";
 import {
+  Class,
   Field,
   MetaRuntime,
   Type,
   checkEqKeys,
+  isModelInst,
   isStrongRefField,
   isWeakRefField,
   toTs,
 } from "@/wab/shared/model/model-meta";
 import { conformsToType } from "@/wab/shared/model/model-util";
-import { flatten, isArray, isEmpty, isNil, isObject, uniq } from "lodash";
-import { Result, err, ok } from "neverthrow";
+import { uniq } from "lodash";
 
 export type { Bundle, BundledInst };
 
@@ -42,7 +38,6 @@ export type { Bundle, BundledInst };
 // instance graph.
 
 const isXref = (x: any) => isLiteralObject(x) && "__xref" in x;
-const isAnyRef = (x: {}) => "__xref" in x || "__ref" in x;
 
 interface Addr {
   iid: string;
@@ -54,61 +49,98 @@ const key2Addr = (key: string): Addr => {
   const vals = key.split(" ");
   return { uuid: vals[0], iid: vals[1] };
 };
-export const addrSlug = (xref: Addr) => `${xref.uuid}-${xref.iid}`;
 
 type Ref = { __ref: string } | { __xref: Addr };
 
-// Recursively visits a bundled field looking for internal and external Refs
-function visitFieldRefs(valueOrRef: any, visitRef: (ref: Ref) => void) {
+// Copy model collections when linking them. Publishing can reuse normalized records.
+function mapBundledField(value: any, read: (item: any) => any, reuse = false) {
+  if (Array.isArray(value)) {
+    let result = reuse ? value : new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const item = read(value[i]);
+      if (result !== value || item !== value[i] || !(i in value)) {
+        if (result === value) {
+          result = value.slice();
+        }
+        result[i] = item;
+      }
+    }
+    return result;
+  }
+  if (isLiteralObject(value) && !("__ref" in value) && !("__xref" in value)) {
+    let result = reuse ? value : {};
+    for (const key of Object.keys(value)) {
+      const item = read(value[key]);
+      if (result !== value || item !== value[key]) {
+        if (result === value) {
+          result = { ...value };
+        }
+        setOwnProperty(result, key, item);
+      }
+    }
+    return result;
+  }
+  return read(value);
+}
+
+// Pass the field through recursion to reuse one visitor across instances.
+function visitFieldRefs<A>(
+  valueOrRef: any,
+  visitRef: (ref: Ref, arg: A) => void,
+  arg: A,
+) {
   if (Array.isArray(valueOrRef)) {
-    valueOrRef.forEach((v) => visitFieldRefs(v, visitRef));
+    for (let i = 0; i < valueOrRef.length; i++) {
+      visitFieldRefs(valueOrRef[i], visitRef, arg);
+    }
   } else if (isLiteralObject(valueOrRef)) {
     if ("__ref" in valueOrRef || "__xref" in valueOrRef) {
-      visitRef(valueOrRef);
+      visitRef(valueOrRef as Ref, arg);
     } else {
-      Object.values(valueOrRef).forEach((v) => visitFieldRefs(v, visitRef));
+      for (const v of Object.values(valueOrRef)) {
+        visitFieldRefs(v, visitRef, arg);
+      }
     }
   }
 }
 
-/**
- * Similar to `bundler._fieldVals`, but doesn't return anything and iterates
- * over a bundled instance, visiting all references to other instances
- */
+/** Visits references in the selected fields of a bundled instance. */
 export function visitRefsInFields(
   bundledInst: any,
   visitRef: (fieldRef: Ref, field: Field) => void,
   fields?: string[],
-  rt = meta
+  rt = meta,
 ) {
   const cls = ensure(
     meta.clsByName[bundledInst.__type],
-    () => `Couldn't get class for type ${bundledInst.__type}`
+    () => `Couldn't get class for type ${bundledInst.__type}`,
   );
-  rt.allFields(cls)
-    .filter((f) => !fields || fields.includes(f.name))
-    .forEach((field) =>
-      visitFieldRefs(bundledInst[field.name], (ref) => visitRef(ref, field))
-    );
+  for (const field of rt.allFields(cls)) {
+    if (!fields || fields.includes(field.name)) {
+      visitFieldRefs(bundledInst[field.name], visitRef, field);
+    }
+  }
 }
 
 export function checkExistingReferences(bundle: Bundle) {
   const map = bundle.map || {};
   const checkValueOrRef = (x: Ref) => {
     if ("__ref" in x) {
-      assert(map[x.__ref], `Missing reference (IID ${x.__ref})`);
+      assert(map[x.__ref], () => `Missing reference (IID ${x.__ref})`);
     } else {
       assert(
         bundle.deps.includes(x.__xref.uuid),
         () =>
           `Missing xref (${x.__xref.uuid}, ${
             x.__xref.iid
-          }) (only know about: ${bundle.deps.sort().join(", ")})`
+          }) (only know about: ${bundle.deps.sort().join(", ")})`,
       );
     }
   };
 
-  Object.values(map).forEach((json) => visitFieldRefs(json, checkValueOrRef));
+  for (const iid of Object.keys(map)) {
+    visitFieldRefs(map[iid], checkValueOrRef, undefined);
+  }
 }
 
 export function getAllXRefs(bundle: Bundle) {
@@ -121,7 +153,9 @@ export function getAllXRefs(bundle: Bundle) {
     }
   };
 
-  Object.values(map).forEach((json) => visitFieldRefs(json, checkRef));
+  for (const iid of Object.keys(map)) {
+    visitFieldRefs(map[iid], checkRef, undefined);
+  }
 
   return xrefs;
 }
@@ -142,7 +176,7 @@ export function removeUnreachableNodesFromBundle(bundle: Bundle) {
 
   while (queue.length > 0) {
     const iid = queue.pop()!;
-    visitFieldRefs(bundle.map[iid], visitRef);
+    visitFieldRefs(bundle.map[iid], visitRef, undefined);
   }
 
   Object.keys(bundle.map).forEach((iid) => {
@@ -165,7 +199,7 @@ export function checkRefsInBundle(
       weakRefParents: Map<string, { iid: string; field: string }[]>;
       strongRefParents: Map<string, { iid: string; field: string }[]>;
     }) => void;
-  }
+  },
 ) {
   const onWeakRefToUnreachableInst =
     opts?.onWeakRefToUnreachableInst ??
@@ -186,30 +220,25 @@ export function checkRefsInBundle(
     { iid: string; field: string }[]
   >();
 
-  const getParents = <K, T>(parentMap: Map<K, T[]>, key: K): T[] =>
-    xSetDefault(parentMap, key, () => []);
+  const emptyParents = (): never[] => [];
+  const getParents = <K, T>(parents: Map<K, T[]>, key: K) =>
+    xSetDefault(parents, key, emptyParents);
 
   const queue = [bundle.root];
   const reachableIids = new Set([bundle.root]);
 
-  const visitRef = (parent: string, ref: Ref, field: Field) => {
+  let parent: string;
+  const visitRef = (ref: Ref, field: Field) => {
     if ("__ref" in ref) {
       const iid = ref.__ref;
       if (!reachableIids.has(iid)) {
         reachableIids.add(iid);
         queue.push(iid);
       }
-      if (isWeakRefField(field)) {
-        getParents(weakRefParents, iid).push({
-          iid: parent,
-          field: field.name,
-        });
-      } else {
-        getParents(strongRefParents, iid).push({
-          iid: parent,
-          field: field.name,
-        });
-      }
+      getParents(
+        isWeakRefField(field) ? weakRefParents : strongRefParents,
+        iid,
+      ).push({ iid: parent, field: field.name });
     } else if (isStrongRefField(field)) {
       getParents(xref2strongRefParents, addrKey(ref.__xref)).push({
         iid: parent,
@@ -219,10 +248,8 @@ export function checkRefsInBundle(
   };
 
   while (queue.length > 0) {
-    const iid = queue.pop()!;
-    visitRefsInFields(bundle.map[iid], (ref, field) =>
-      visitRef(iid, ref, field)
-    );
+    parent = queue.pop()!;
+    visitRefsInFields(bundle.map[parent], visitRef);
   }
   const displayInst = (iid: string) => `${bundle.map[iid]?.__type}[${iid}]`;
   Object.keys(bundle.map).forEach((iid) => {
@@ -232,12 +259,12 @@ export function checkRefsInBundle(
     ) {
       console.log(
         `Invalid weak ref to unreachable instance ${displayInst(
-          iid
+          iid,
         )}: ${getParents(weakRefParents, iid)
           .map(
-            ({ iid: parentIid, field }) => `${displayInst(parentIid)}.${field}`
+            ({ iid: parentIid, field }) => `${displayInst(parentIid)}.${field}`,
           )
-          .join(", ")}`
+          .join(", ")}`,
       );
     }
   });
@@ -274,105 +301,117 @@ export function checkRefsInBundle(
 export function checkBundleFields(bundle: Bundle, iidsToCheck?: string[]) {
   const map = bundle.map || {};
 
-  function checkType(value: any, tp: Type): Result<true, string> {
+  // Report the first collection error, but still validate every item.
+  function checkType(value: any, tp: Type): string | undefined {
     switch (tp.type) {
       case "String":
         return typeof value === "string"
-          ? ok(true)
-          : err(`${value} is not a string`);
+          ? undefined
+          : `${value} is not a string`;
       case "StringLiteral":
         return value === tp.params[0]
-          ? ok(true)
-          : err(
-              `${value} is not a string literal ${JSON.stringify(tp.params[0])}`
-            );
+          ? undefined
+          : `${value} is not a string literal ${JSON.stringify(tp.params[0])}`;
       case "Number":
         return typeof value === "number"
-          ? ok(true)
-          : err(`${value} is not a number`);
+          ? undefined
+          : `${value} is not a number`;
       case "Bool":
         return typeof value === "boolean"
-          ? ok(true)
-          : err(`${value} is not a boolean`);
+          ? undefined
+          : `${value} is not a boolean`;
       case "List":
-      case "Set":
+      case "Set": {
         if (!Array.isArray(value)) {
-          return err(`${value} is not an array`);
+          return `${value} is not an array`;
         }
-        return Result.combine(
-          value.map((item) =>
-            checkType(item, ensureInstance(tp.params[0], Type))
-          )
-        ).map(() => true);
+        if (value.length === 0) {
+          return undefined;
+        }
+        const itemType = ensureInstance(tp.params[0], Type);
+        let error: string | undefined;
+        for (let i = 0; i < value.length; i++) {
+          const itemError = checkType(value[i], itemType);
+          error ??= itemError;
+        }
+        return error;
+      }
       case "Lit":
-        return ["number", "string"].includes(typeof value) ||
+        return typeof value === "number" ||
+          typeof value === "string" ||
           value === null ||
           value === undefined
-          ? ok(true)
-          : err(`Lit must be number, string, null or undefined`);
+          ? undefined
+          : `Lit must be number, string, null or undefined`;
       case "Optional":
         if (value !== null && value !== undefined) {
           return checkType(value, ensureInstance(tp.params[0], Type));
         } else {
-          return ok(true);
+          return undefined;
         }
-      case "Map":
+      case "Map": {
         if (!isLiteralObject(value)) {
-          return err(`${value} is not a plain object`);
+          return `${value} is not a plain object`;
         }
-        return Result.combine(
-          Array.from(Object.entries(value)).map((pair) =>
-            Result.combine([
-              checkType(pair[0], ensureInstance(tp.params[0], Type)),
-              checkType(pair[1], ensureInstance(tp.params[1], Type)),
-            ]).map(() => true)
-          )
-        ).map(() => true);
+        const keys = Object.keys(value);
+        if (keys.length === 0) {
+          return undefined;
+        }
+        const keyType = ensureInstance(tp.params[0], Type);
+        const valueType = ensureInstance(tp.params[1], Type);
+        let error: string | undefined;
+        for (const key of keys) {
+          const keyError = checkType(key, keyType);
+          const valueError = checkType(value[key], valueType);
+          error ??= keyError ?? valueError;
+        }
+        return error;
+      }
       case "Or": {
-        const orResults = tp.params.map((p) =>
-          checkType(value, ensureInstance(p, Type))
-        );
-        return (
-          orResults.find((r) => r.isOk()) ??
-          err(
-            `${JSON.stringify(value)} ${
-              typeof value === "object" &&
-              value &&
-              "__ref" in value &&
-              map[value.__ref]
-                ? `(${map[value.__ref].__type}) `
-                : ""
-            }does not match any of the types ${tp.params.map((p) =>
-              toTs(ensureInstance(p, Type))
-            )}`
-          )
-        );
+        // A later alternative can throw even after an earlier match.
+        let matched = false;
+        for (const p of tp.params) {
+          if (checkType(value, ensureInstance(p, Type)) === undefined) {
+            matched = true;
+          }
+        }
+        if (matched) {
+          return undefined;
+        }
+        return `${JSON.stringify(value)} ${
+          typeof value === "object" &&
+          value &&
+          "__ref" in value &&
+          map[value.__ref]
+            ? `(${map[value.__ref].__type}) `
+            : ""
+        }does not match any of the types ${tp.params.map((p) =>
+          toTs(ensureInstance(p, Type)),
+        )}`;
       }
       case "Any":
-        return ok(true);
+        return undefined;
       default: {
         if (isXref(value)) {
           // TODO: We do not validate xrefs at the moment.
-          return ok(true);
+          return undefined;
         }
 
         const refType = map[value.__ref]?.__type;
 
         const refCls = meta.clsByName[refType];
         if (!refCls) {
-          return err(
-            `${JSON.stringify(map[value.__ref])} (referenced by (${
-              tp.type
-            }): ${JSON.stringify(value)}) has unknown type "${refType}"`
-          );
+          return `${JSON.stringify(map[value.__ref])} (referenced by (${
+            tp.type
+          }): ${JSON.stringify(value)}) has unknown type "${refType}"`;
         }
         const tpCls = ensure(
           meta.clsByName[tp.type],
-          () => `Couldn't find class by name ${tp.type}`
+          () => `Couldn't find class by name ${tp.type}`,
         );
         return meta.isSubclass(refCls, tpCls)
-          ? ok(true)
-          : err(`Wrong type (got ${refType}, want ${tp.type})`);
+          ? undefined
+          : `Wrong type (got ${refType}, want ${tp.type})`;
       }
     }
   }
@@ -392,24 +431,24 @@ export function checkBundleFields(bundle: Bundle, iidsToCheck?: string[]) {
 
     const cls = ensure(
       meta.clsByName[obj.__type],
-      `Unknown type: ${obj.__type}`
+      `Unknown type: ${obj.__type}`,
     );
 
     checkEqKeys(
       obj,
       meta.allFieldKeys(cls),
       meta.allTransientFieldKeys(cls),
-      obj.__type
+      obj.__type,
     );
 
     const fields = meta.allFields(cls);
     for (const field of fields) {
-      const checkResult = checkType(obj[field.name], field.type);
-      if (checkResult.isErr()) {
+      const error = checkType(obj[field.name], field.type);
+      if (error !== undefined) {
         errors.push({
           iid,
           field: field.name,
-          error: new Error(checkResult.error),
+          error: new Error(error),
         });
       }
     }
@@ -421,10 +460,66 @@ export function checkBundleFields(bundle: Bundle, iidsToCheck?: string[]) {
         errors
           .map(
             (e) =>
-              `- iid: ${e.iid}, field: ${e.field}, error: ${e.error.message}`
+              `- iid: ${e.iid}, field: ${e.field}, error: ${e.error.message}`,
           )
-          .join("\n")
+          .join("\n"),
     );
+  }
+}
+
+interface GatheredInst {
+  iid: string;
+  json: BundledInst;
+  deps?: string[];
+}
+
+// Preserve own __proto__ keys when copying maps and instance IDs.
+function setOwnProperty(obj: object, key: string, value: unknown) {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    obj[key] = value;
+  }
+}
+
+function bundleFieldVal(
+  val: any,
+  field: Field,
+  visitInst: (inst: classesModule.ObjInst, field: Field) => any,
+) {
+  if (val == null) {
+    return null;
+  } else if (Array.isArray(val)) {
+    // Holes become undefined
+    const copy = new Array(val.length);
+    for (let i = 0; i < val.length; i++) {
+      const x = val[i];
+      copy[i] = isModelInst(x)
+        ? visitInst(x as classesModule.ObjInst, field)
+        : x;
+    }
+    return copy;
+  } else if (isLiteralObject(val)) {
+    const copy = {};
+    const keys = Object.keys(val);
+    for (let i = 0; i < keys.length; i++) {
+      const x = val[keys[i]];
+      setOwnProperty(
+        copy,
+        keys[i],
+        isModelInst(x) ? visitInst(x as classesModule.ObjInst, field) : x,
+      );
+    }
+    return copy;
+  } else {
+    return isModelInst(val)
+      ? visitInst(val as classesModule.ObjInst, field)
+      : val;
   }
 }
 
@@ -439,10 +534,7 @@ export class Bundler {
   _uid2addr: Map<number, Addr>;
   private _uuid2root: Map<string, classesModule.ObjInst>;
 
-  /**
-   * looseMode means skip checking of fields and ignore missing xrefs (leaving the references in place)
-   */
-  constructor(rt = meta, classes = classesModule, private looseMode = false) {
+  constructor(rt = meta, classes = classesModule) {
     this._rt = rt;
     this._instUtil = new InstUtil(rt, classes.justClasses);
     this._realClasses = classes;
@@ -457,76 +549,70 @@ export class Bundler {
 
   getNewIid = () => mkShortId();
 
-  /**
-   * Maps `visitInst` over the field values of the argument `inst`.
-   *
-   * Calls `visitInst` on all field values of the argument `inst` that are
-   * instances of runtime classes.  If a field value is a List, Set or Map,
-   * then members of those collections are also visited if they are also
-   * instances of runtime classes.  Note this is not recursive; we only
-   * go over the field values for the argument `inst`.
-   *
-   * The returned value is a list of tuples; first element is the field,
-   * and second element is the result of calling `visitInst` on that field
-   * value.  Field values that are not instances are left intact and
-   * also returned; we just don't call `visitInst` on them.
-   */
-  protected _fieldVals(
+  private _ctorToBundledClass = new Map<
+    Function,
+    { cls: Class; fields: readonly Field[] }
+  >();
+
+  private _bundledClass(inst: classesModule.ObjInst) {
+    let entry = this._ctorToBundledClass.get(inst.constructor);
+    if (!entry) {
+      const cls = this._instUtil.getInstClass(inst);
+      entry = {
+        cls,
+        fields: this._rt
+          .allFields(cls)
+          .filter((f) => !f.annotations.includes("Transient")),
+      };
+      this._ctorToBundledClass.set(inst.constructor, entry);
+    }
+    return entry;
+  }
+
+  private _assertFieldType(cls: Class, f: Field, val: any) {
+    if (!conformsToType(val, f.type, this._instUtil)) {
+      assert(
+        false,
+        `Expected type ${toTs(f.type)} for field ${cls.name}.${
+          f.name
+        } value ${val} ${
+          this._instUtil.isObjInst(val)
+            ? `(${this._instUtil.getInstClassName(val)})`
+            : ""
+        }`.trim(),
+      );
+    }
+  }
+
+  protected _typeCheckFields(inst: classesModule.ObjInst) {
+    const { cls, fields } = this._bundledClass(inst);
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      this._assertFieldType(cls, f, inst[f.name]);
+    }
+  }
+
+  /** Writes fields in schema order, replacing model instances with references. */
+  protected _bundleFields(
     inst: classesModule.ObjInst,
     visitInst: (inst: classesModule.ObjInst, field: Field) => any,
-    fields?: string[],
-    opts?: { noTypeCheck?: boolean }
+    json: Record<string, any>,
+    fields?: readonly string[],
+    opts?: { noTypeCheck?: boolean },
   ) {
-    const cls = this._instUtil.getInstClass(inst);
-    const maybeVisit = (x: {} | null | undefined, field: Field) => {
-      if (x && this._instUtil.isObjInst(x)) {
-        return visitInst(x as classesModule.ObjInst, field);
-      } else {
-        return x;
+    const { cls, fields: bundledFields } = this._bundledClass(inst);
+    const typeCheck = !opts?.noTypeCheck;
+    for (let i = 0; i < bundledFields.length; i++) {
+      const f = bundledFields[i];
+      if (fields && !fields.includes(f.name)) {
+        continue;
       }
-    };
-    return this._rt
-      .allFields(cls)
-      .filter(
-        (f) =>
-          (!fields || fields.includes(f.name)) &&
-          !f.annotations.includes("Transient")
-      )
-      .map((f) => {
-        const val = this._rt.readField(inst, f.name);
-        if (!opts?.noTypeCheck) {
-          assert(conformsToType(val, f.type, this._instUtil), () =>
-            `Expected type ${toTs(f.type)} for field ${cls.name}.${
-              f.name
-            } value ${val} ${
-              this._instUtil.isObjInst(val)
-                ? `(${this._instUtil.getInstClassName(val)})`
-                : ""
-            }`.trim()
-          );
-        }
-        if (f.type.type === "Optional" && (val === null || val === undefined)) {
-          return tuple(f, val);
-        } else if (isArray(val)) {
-          return tuple(
-            f,
-            [...val].map((x) => maybeVisit(x, f))
-          );
-        } else if (isLiteralObject(val)) {
-          return tuple(
-            f,
-            Object.fromEntries(
-              Object.keys(val || {}).map((k) => {
-                const v = val[k];
-
-                return tuple(k, maybeVisit(v, f));
-              })
-            )
-          );
-        } else {
-          return tuple(f, maybeVisit(val, f));
-        }
-      });
+      const val = inst[f.name];
+      if (typeCheck) {
+        this._assertFieldType(cls, f, val);
+      }
+      json[f.name] = bundleFieldVal(val, f, visitInst);
+    }
   }
 
   addrOf(obj: classesModule.ObjInst): Addr | undefined {
@@ -552,125 +638,55 @@ export class Bundler {
     return [...this._uuid2root.keys()].sort();
   }
 
-  // Extract the required bundle UUIDs.
-  extractDependencies(bundle: Bundle) {
-    return flatten(
-      Object.keys(bundle.map || {}).map((iid) => {
-        const json = bundle.map[iid];
-
-        return [
-          ...(function* () {
-            for (const field in json) {
-              const val = json[field];
-              if (isXref(val)) {
-                yield val.__xref.uuid;
-              }
-            }
-          })(),
-        ];
-      })
-    );
-  }
-
-  /**
-   * Gathers all "internal" instances under the root tree.  Internal means that
-   * an instance does not belong to another uuid that we know about.  For
-   * instances that we don't have addrs yet, we also create one.
-   *
-   * Returns a mapping from uuid to ObjInst for internal instances.
-   */
-  private _gatherInternalInstsAndAssignAddrs(
-    root: classesModule.ObjInst,
-    uuid: string
-  ): Record<number, classesModule.ObjInst> {
-    const map = {};
-    const visitInst = (inst: classesModule.ObjInst) => {
-      if (inst.uid in map) {
-        return;
-      }
-      let addr = this._uid2addr.get(inst.uid);
-      if (addr && addr.uuid !== uuid) {
-        // This instance belongs to another uuid
-        return;
-      }
-
-      if (!addr) {
-        // No address for this instance yet; create one!
-        addr = { uuid, iid: this.getNewIid() };
-        this._uid2addr.set(inst.uid, addr);
-        this._addr2inst.set(addrKey(addr), inst);
-      }
-      map[inst.uid] = inst;
-      this._fieldVals(inst, visitInst);
-    };
-    visitInst(root);
-    return map;
-  }
-
-  // Produce a bundle using a bundle map.
-  //
-  // UID/Insts referencing Insts -> Addr/Json referencing Addrs
-  //
-  // Need uid2addr.
   bundle(root: classesModule.ObjInst, uuid: string, version: string): Bundle {
     this._uuid2root.set(uuid, root);
+    const gathered: Record<number, GatheredInst> = {};
 
-    // Build a map from uid to all instances under `root`.  This map will only
-    // include instances that belong to this `uuid`.
-    const uid2inst = this._gatherInternalInstsAndAssignAddrs(root, uuid);
-
-    // At this point, all "internal instances" (instances belonging to this `uuid`)
-    // will have an entry in `uid2inst`.
-    check(!isEmpty(uid2inst));
-    check(root.uid in uid2inst);
-
-    const seenDeps = new Set<string>();
-    /**
-     * Creates a reference to the argument `inst` by its id
-     */
-    const mkRef = (inst: classesModule.ObjInst) => {
-      const addr = check(this._uid2addr.get(inst.uid));
-      if (addr.uuid === uuid) {
-        // If this is an internal instance, we reference it by the internal id
-        return { __ref: addr.iid };
-      } else {
-        // If this is an external instance, we reference it by the full Addr
-        // (including both the external `uuid` and the iid in that namespace)
-        seenDeps.add(addr.uuid);
+    const visitInst = (
+      inst: classesModule.ObjInst,
+      parent?: GatheredInst,
+    ): Ref => {
+      const uid = inst.uid;
+      const seen = gathered[uid];
+      if (seen) {
+        return { __ref: seen.iid };
+      }
+      let addr = this._uid2addr.get(uid);
+      if (addr && addr.uuid !== uuid) {
+        if (parent) {
+          (parent.deps ??= []).push(addr.uuid);
+        }
         return { __xref: addr };
       }
+      if (!addr) {
+        addr = { uuid, iid: this.getNewIid() };
+        this._uid2addr.set(uid, addr);
+        this._addr2inst.set(addrKey(addr), inst);
+      }
+      // Register before visiting children so cycles resolve to the same IID.
+      const json = {} as BundledInst;
+      const entry = { iid: addr.iid, json };
+      gathered[uid] = entry;
+      this._bundleFields(inst, (child) => visitInst(child, entry), json);
+      json.__type = this._bundledClass(inst).cls.name;
+      return { __ref: addr.iid };
     };
 
-    const getIid = (inst: classesModule.ObjInst) =>
-      check(this._uid2addr.get(inst.uid)).iid;
-    const iid2json = Object.fromEntries(
-      Object.keys(uid2inst || {}).map((uid) => {
-        const inst = uid2inst[uid];
-        const iid = getIid(inst);
-        // To turn this instance into its json representation, we turn
-        // all its field values that are instances into references (via mkRef)
-        // and leave field values that are primitives intact.  That means
-        // the json should not contain another instance; only primitives and
-        // references to other instances.
-        const json = Object.fromEntries(
-          filterFalsy(
-            this._fieldVals(inst, mkRef).map(([field, val]) => {
-              if (field.annotations.includes("Transient")) {
-                return undefined;
-              }
-              return tuple(field.name, isNil(val) ? null : val);
-            })
-          )
-        );
-
-        return tuple(iid, {
-          ...json,
-          __type: this._instUtil.getInstClass(inst).name,
-        });
-      })
-    );
+    visitInst(root);
+    assert(gathered[root.uid], "Expected to gather the bundle root");
+    // Emit instances by ascending UID. List each dependency at its first reference in that order.
+    const iid2json: Record<string, BundledInst> = {};
+    const seenDeps = new Set<string>();
+    for (const { iid, json, deps } of Object.values(gathered)) {
+      setOwnProperty(iid2json, iid, json);
+      if (deps) {
+        for (const dep of deps) {
+          seenDeps.add(dep);
+        }
+      }
+    }
     return {
-      root: getIid(root),
+      root: gathered[root.uid].iid,
       map: iid2json,
       deps: Array.from(seenDeps),
       version,
@@ -692,94 +708,90 @@ export class Bundler {
   private unbundleInternal(
     bundle: UnsafeBundle,
     uuid: string,
-    partial: boolean
+    partial: boolean,
   ): classesModule.ObjInst | undefined {
     const localAddr2inst = new Map<string, classesModule.ObjInst>();
     const addr2inst = (addr: string) =>
       localAddr2inst.get(addr) ?? this._addr2inst.get(addr);
     const localUid2addr = new Map<number, Addr>();
     const missingXrefError = (xref) => {
-      if (this.looseMode) {
-        return xref;
-      }
       throw new Error(
         `Missing xref (${xref.uuid}, ${
           xref.iid
-        }) (only know about: ${this.allUuids().join(", ")})`
+        }) (only know about: ${this.allUuids().join(", ")})`,
       );
     };
+    const keyPrefix = addrKey({ uuid, iid: "" });
+    const map = bundle.map;
+    const iids = Object.keys(map);
 
-    // For incremental unbundling, the tree might already be observed by mobx
-    // so we want to delay fixing fields from those instances until the new
-    // instances are correct (in order to avoid mobx from seeing those fixes
-    // as model changes).
+    // For incremental unbundling, existing instances may already be tracked,
+    // and writing a new instance into one of their fields tracks it at once.
+    // So fix the fields of existing instances only after the new instances
+    // are complete, so that the tracker doesn't link placeholder refs or
+    // record the fixes as model changes.
     // See https://app.clubhouse.io/plasmic/story/17655/crash-when-syncing-changes-from-other-users
-    const delayedIids = new Set(
-      partial
-        ? Object.keys(bundle.map || {}).filter(
-            (iid) => !!this._addr2inst.get(addrKey({ uuid, iid: iid }))
-          )
-        : []
-    );
+    const delayedIids: string[] = [];
+    const nonDelayedIids: string[] = partial ? [] : iids;
 
-    // First we build a map from iid to instances from the bundle.  All instances here
-    // should be internal instances; we instantiate the classes, but are not doing anything
-    // to fix up instance references in field values yet.
-    const iid2internalInst: Map<string, classesModule.ObjInst> = new Map(
-      Object.keys(bundle.map || {}).map((iid) => {
-        const json = bundle.map[iid];
-        const realClass = this._realClasses[json.__type];
-        if (!realClass) {
-          throw new Error(`Unknown type ${json.__type}`);
+    const typeInfos = new Map<
+      string,
+      { realClass: any; isAbstract: boolean; fields?: Field[] }
+    >();
+    const getTypeInfo = (type: string) => {
+      let info = typeInfos.get(type);
+      if (!info) {
+        const realClass = this._realClasses[type];
+        info = {
+          realClass,
+          isAbstract:
+            !!realClass && this._rt.isAbstract(this._rt.clsByName[type]),
+        };
+        typeInfos.set(type, info);
+      }
+      return info;
+    };
+
+    // Instantiate every object before resolving references between them.
+    const iid2internalInst = new Map<string, classesModule.ObjInst>();
+    for (const iid of iids) {
+      const json = map[iid];
+      const typeInfo = getTypeInfo(json.__type);
+      const realClass = typeInfo.realClass;
+      if (!realClass) {
+        throw new Error(`Unknown type ${json.__type}`);
+      }
+      const key = keyPrefix + iid;
+      let inst = this._addr2inst.get(key);
+      if (!inst) {
+        assert(
+          !typeInfo.isAbstract,
+          () => `Cannot instantiate abstract class ${json.__type}`,
+        );
+        inst = new realClass(json) as classesModule.ObjInst;
+        localAddr2inst.set(key, inst);
+        if (partial) {
+          nonDelayedIids.push(iid);
         }
-        const addr = { uuid, iid };
-        let inst = addr2inst(addrKey(addr));
-        if (!inst) {
-          inst = (
-            this.looseMode
-              ? Object.assign(
-                  Object.create(realClass.prototype),
-                  { uid: Math.random() },
-                  json
-                )
-              : new realClass(json)
-          ) as classesModule.ObjInst;
-          localAddr2inst.set(addrKey(addr), inst);
-        } else {
-          assert(
-            inst instanceof realClass,
+      } else {
+        const cachedInst = inst;
+        assert(
+          inst instanceof realClass,
+          () =>
             `Cached instance has unexpected type ${this._instUtil.getInstClassName(
-              inst
-            )}, expected ${json.__type}`
-          );
+              cachedInst,
+            )}, expected ${json.__type}`,
+        );
+        if (partial) {
+          delayedIids.push(iid);
         }
-        localUid2addr.set(inst.uid, addr);
-        return tuple(iid, inst);
-      })
-    );
+      }
+      localUid2addr.set(inst.uid, { uuid, iid });
+      iid2internalInst.set(iid, inst);
+    }
 
-    // Now we deal with fixing up the field values, basically replacing
-    // {__ref} and {__xref} with actual instances.  At this point, all internal references
-    // should already be stored in `localAddr2inst`, and all external references should hopefully
-    // be in this._addr2inst, because we assume we've already unbundled our dependencies.
-    const readValueOrRef = (
-      x:
-        | number
-        | boolean
-        | null
-        | string
-        | { __ref: string }
-        | { __xref: Addr }
-        | {}[]
-        | {}
-    ) => {
-      if (
-        typeof x === "number" ||
-        typeof x === "boolean" ||
-        x === null ||
-        typeof x === "string" ||
-        !isObject(x)
-      ) {
+    const readValueOrRef = (x: any) => {
+      if (x === null || (typeof x !== "object" && typeof x !== "function")) {
         return x;
       }
       if ("__ref" in x) {
@@ -787,75 +799,57 @@ export class Bundler {
         // missing instances already in the bundler cache, so we can call
         // `addr2inst` to get them; otherwise, all instances should exist in
         // `iid2internalInst`.
-        const inst = partial
-          ? iid2internalInst.get(x.__ref) ??
-            addr2inst(addrKey({ uuid, iid: x.__ref }))
-          : iid2internalInst.get(x.__ref);
-        return ensure(inst, `Missing reference (IID ${x.__ref})`);
+        const iid = x.__ref;
+        const inst =
+          iid2internalInst.get(iid) ??
+          (partial ? addr2inst(keyPrefix + iid) : undefined);
+        return ensure(inst, () => `Missing reference (IID ${iid})`);
       } else if ("__xref" in x) {
-        return coalesce(addr2inst(addrKey(x.__xref)), () =>
-          missingXrefError(x.__xref)
-        );
+        const xref = x.__xref;
+        return addr2inst(addrKey(xref)) ?? missingXrefError(xref);
       } else {
         return x;
       }
     };
-    for (const iid of [
-      ...Object.keys(bundle.map).filter((i) => !delayedIids.has(i)),
-      ...Array.from(delayedIids.keys()),
-    ]) {
-      const json: any = bundle.map[iid];
+
+    // Generated setters delegate to meta.writeField. Custom runtimes and
+    // classes still need dynamic setter dispatch.
+    const writeThroughMeta =
+      this._rt === meta && this._realClasses === classesModule;
+    const fixFields = (iid: string) => {
+      const json: any = map[iid];
       const inst = ensure(
         iid2internalInst.get(iid),
-        `iid2internalInst missing ${iid}`
+        () => `iid2internalInst missing ${iid}`,
       );
-      const cls = this._rt.clsByName[json.__type];
-      for (const field of this._rt.allFields(cls)) {
-        if (field.annotations.includes("Transient")) {
+      const typeInfo = getTypeInfo(json.__type);
+      const fields = (typeInfo.fields ??= this._rt
+        .allFields(this._rt.clsByName[json.__type])
+        .filter((f) => !f.annotations.includes("Transient")));
+      for (const field of fields) {
+        const name = field.name;
+        if (partial && !(name in json)) {
           continue;
         }
-        if (partial && !(field.name in json)) {
-          continue;
-        }
-        const valueOrRef = json[field.name];
-        let value: any;
-        if (
-          field.type.type === "Optional" &&
-          (valueOrRef === null || valueOrRef === undefined)
-        ) {
-          value = valueOrRef;
-        } else {
-          value =
-            // List/Set type
-            isArray(valueOrRef)
-              ? [...valueOrRef].map((x) => readValueOrRef(x))
-              : // Map type
-              isLiteralObject(valueOrRef) && !isAnyRef(valueOrRef)
-              ? Object.fromEntries(
-                  Object.keys(valueOrRef || {}).map((k) => {
-                    const v = valueOrRef[k];
-
-                    return tuple(k, readValueOrRef(v));
-                  })
-                )
-              : readValueOrRef(valueOrRef);
-        }
+        const value = mapBundledField(json[name], readValueOrRef);
         // If we are loading partial changes, we might avoid unnecessary
         // assignments as they could be seen as model changes
-        if (!partial || this._rt.readField(inst, field.name) !== value) {
-          if (
-            partial &&
-            Array.isArray(value) &&
-            Array.isArray(inst[field.name])
-          ) {
-            // Updating the contents of an array field - keep the same object
-            // so we can reconcile.
-            inst[field.name].splice(0, inst[field.name].length, ...value);
+        // An assigned collection is recorded as its difference from the
+        // current one
+        if (!partial || inst[name] !== value) {
+          if (writeThroughMeta) {
+            meta.writeField(inst, field, value);
           } else {
-            this._rt.writeField(inst, field.name, value);
+            inst[name] = value;
           }
         }
       }
+    };
+    for (const iid of nonDelayedIids) {
+      fixFields(iid);
+    }
+    for (const iid of delayedIids) {
+      fixFields(iid);
     }
     // Merge local maps into the main maps
     localAddr2inst.forEach((value, key) => {
@@ -877,6 +871,155 @@ export class Bundler {
     return ensure(this.unbundleInternal(bundle, uuid, false), "missing root");
   }
 
+  /** Validate and collect reachable records without rebuilding the saved model graph. */
+  prepareSnapshotBundle(bundle: Bundle): Bundle {
+    const map: Bundle["map"] = Object.create(null);
+    const pending = [bundle.root];
+    const deps = new Set<string>();
+    const resolveClass = (ref: any) => {
+      if (ref && typeof ref === "object") {
+        if ("__ref" in ref) {
+          return this._rt.clsByName[bundle.map[ref.__ref]?.__type];
+        }
+        if ("__xref" in ref) {
+          const inst = this.objByAddr(ref.__xref);
+          return inst && this._instUtil.getInstClass(inst);
+        }
+      }
+      return undefined;
+    };
+    const types = { meta: this._rt, tryGetInstClass: resolveClass };
+    const visitRef = (value: any) => {
+      if (value && typeof value === "object") {
+        if ("__ref" in value) {
+          pending.push(value.__ref);
+          return Object.keys(value).length === 1
+            ? value
+            : { __ref: value.__ref };
+        }
+        if ("__xref" in value) {
+          const addr = value.__xref;
+          assert(this.objByAddr(addr), () => `Missing xref (${addrKey(addr)})`);
+          deps.add(addr.uuid);
+          return Object.keys(value).length === 1 &&
+            Object.keys(addr).length === 2
+            ? value
+            : { __xref: { uuid: addr.uuid, iid: addr.iid } };
+        }
+      }
+      return value;
+    };
+    while (pending.length) {
+      const iid = pending.pop()!;
+      if (iid in map) {
+        continue;
+      }
+      const record = ensure(
+        bundle.map[iid],
+        () => `Missing reference (IID ${iid})`,
+      );
+      const cls = ensure(
+        this._rt.clsByName[record.__type],
+        () => `Unknown model type ${record.__type} for bundle record ${iid}`,
+      );
+      assert(
+        !this._rt.isAbstract(cls),
+        () => `Unexpected abstract ${cls.name}`,
+      );
+      checkEqKeys(
+        record,
+        this._rt.allFieldKeys(cls),
+        this._rt.allTransientFieldKeys(cls),
+        cls.name,
+      );
+      let output = record;
+      const writable = () => {
+        if (output === record) {
+          output = { ...record };
+        }
+        return output;
+      };
+      if ("uid" in record) {
+        delete writable().uid;
+      }
+      for (const field of this._rt.allFields(cls)) {
+        if (field.annotations.includes("Transient")) {
+          if (field.name in record) {
+            delete writable()[field.name];
+          }
+          continue;
+        }
+        const value = record[field.name];
+        assert(
+          conformsToType(value, field.type, types),
+          () => `Invalid ${cls.name}.${field.name} on ${iid}`,
+        );
+        const normalized = mapBundledField(value, visitRef, true) ?? null;
+        if (normalized !== value) {
+          writable()[field.name] = normalized;
+        }
+      }
+      map[iid] = output;
+    }
+    return { ...bundle, map, deps: Array.from(deps) };
+  }
+
+  /** Link fields on first read, so a comparison only builds the model objects it visits. */
+  unbundleSnapshot(bundle: Bundle): classesModule.ObjInst {
+    const instances = new Map<string, classesModule.ObjInst>();
+    const readRef = (value: any) => {
+      if (value && typeof value === "object") {
+        if ("__ref" in value) {
+          return readInst(value.__ref);
+        }
+        if ("__xref" in value) {
+          return ensure(
+            this.objByAddr(value.__xref),
+            () => `Missing xref (${addrKey(value.__xref)})`,
+          );
+        }
+      }
+      return value;
+    };
+    const readInst = (iid: string): classesModule.ObjInst => {
+      const cached = instances.get(iid);
+      if (cached) {
+        return cached;
+      }
+      const record = ensure(
+        bundle.map[iid],
+        () => `Missing reference (IID ${iid})`,
+      );
+      const cls = ensure(
+        this._rt.clsByName[record.__type],
+        () => `Unknown model type ${record.__type} for bundle record ${iid}`,
+      );
+      assert(
+        !this._rt.isAbstract(cls),
+        () => `Unexpected abstract ${cls.name}`,
+      );
+      const inst = Object.create(this._realClasses[cls.name].prototype);
+      instances.set(iid, inst);
+      this._rt.initializers[cls.name](
+        inst,
+        record,
+        (values) =>
+          new Proxy(values, {
+            get(target, key: string) {
+              const value = target[key];
+              // Linked objects and containers are distinct from their serialized values.
+              if (value && typeof value === "object" && value === record[key]) {
+                target[key] = mapBundledField(value, readRef);
+              }
+              return target[key];
+            },
+          }),
+      );
+      return inst;
+    };
+    return readInst(bundle.root);
+  }
+
   /** Deserialize a partial bundle into an object graph. */
   unbundlePartial(bundle: UnsafeBundle, uuid: string): void {
     this.unbundleInternal(bundle, uuid, true);
@@ -884,7 +1027,10 @@ export class Bundler {
 }
 
 const iidFieldKey = (iid: string, field: Field) => `${iid} ${field.name}`;
-const iidFieldKey2Iid = (key: string) => key.split(" ")[0];
+const iidFieldKey2Iid = (key: string) => {
+  const space = key.indexOf(" ");
+  return space < 0 ? key : key.slice(0, space);
+};
 const iidFieldKey2Field = (key: string) => key.split(" ")[1];
 
 /**
@@ -921,11 +1067,11 @@ export class FastBundler extends Bundler {
     changedInsts: {
       readonly inst: classesModule.ObjInst;
       readonly field: string;
-    }[]
+    }[],
   ): DeepReadonly<Bundle> {
     assert(
       uuid === this._uuid,
-      () => `uuids didn't match: ${uuid} and ${this._uuid}`
+      () => `uuids didn't match: ${uuid} and ${this._uuid}`,
     );
     assert(this._bundle, () => `_bundle is not set`);
     const bundle = this._bundle;
@@ -955,7 +1101,7 @@ export class FastBundler extends Bundler {
     const mkRefAndMaybeVisit = (
       child: classesModule.ObjInst,
       parentIid: string,
-      field: Field
+      field: Field,
     ) => {
       let addr = this._uid2addr.get(child.uid);
       if (!addr) {
@@ -992,15 +1138,12 @@ export class FastBundler extends Bundler {
       toDeleteNodes.push(bundle.root);
       bundle.root = ensure(
         getIid(root),
-        () => `Couldn't find iid for root instance`
+        () => `Couldn't find iid for root instance`,
       );
     }
 
-    while (queueOfChangedNodes.length > 0) {
-      const [inst, field] = ensure(
-        queueOfChangedNodes.shift(),
-        () => `queueOfChangedNodes shouldn't be empty`
-      );
+    for (let next = 0; next < queueOfChangedNodes.length; next++) {
+      const [inst, field] = queueOfChangedNodes[next];
       if (
         seenNodesToField.has(inst) &&
         (seenNodesToField.get(inst) === null ||
@@ -1022,33 +1165,25 @@ export class FastBundler extends Bundler {
           oldJson,
           (fieldRef, f) => this.removeRefs(iid, fieldRef, toDeleteNodes, f),
           listOfFields,
-          this._rt
+          this._rt,
         );
       }
-      const json = Object.fromEntries(
-        this._fieldVals(
-          inst,
-          (child, f) => mkRefAndMaybeVisit(child, iid, f),
-          listOfFields,
-          {
-            // We don't type check the fields right now, because unreachable
-            // instances might have uninitialized values. We make sure to type
-            // check the fields for reachable instances below.
-            noTypeCheck: true,
-          }
-        ).map(([f, val]) => {
-          return tuple(f.name, isNil(val) ? null : val);
-        })
+      // Updating one field keeps the old json's key order; otherwise __type
+      // comes first.
+      const json: BundledInst = listOfFields
+        ? { ...bundle.map[iid] }
+        : { __type: this._instUtil.getInstClass(inst).name };
+      this._bundleFields(
+        inst,
+        (child, f) => mkRefAndMaybeVisit(child, iid, f),
+        json,
+        listOfFields,
+        {
+          // Unreachable instances may be uninitialized. Validate after pruning.
+          noTypeCheck: true,
+        },
       );
-
-      bundle.map[iid] = {
-        ...(listOfFields
-          ? bundle.map[iid]
-          : {
-              __type: this._instUtil.getInstClass(inst).name,
-            }),
-        ...json,
-      };
+      bundle.map[iid] = json;
     }
 
     // Remove all unreachable iids from bundle (filter insts that are still
@@ -1056,19 +1191,18 @@ export class FastBundler extends Bundler {
     this.prune(toDeleteNodes.filter((iid) => !this._iid2Parents.has(iid)));
 
     // Type check bundle fields for reachable nodes
-    Array.from(seenNodesToField.keys())
-      .filter((inst) =>
-        maybe(getIid(inst), (iid) => (iid in bundle.map ? true : false))
-      )
-      .forEach((inst) =>
-        this._fieldVals(inst, () => null, undefined, { noTypeCheck: false })
-      );
+    for (const inst of seenNodesToField.keys()) {
+      const iid = getIid(inst);
+      if (iid != null && iid in bundle.map) {
+        this._typeCheckFields(inst);
+      }
+    }
 
     bundle.deps = uniq(
       Array.from(this._xref2Parents.entries())
         .concat(Array.from(this._xref2WeakRefs.entries()))
         .filter(([_, refs]) => refs.size > 0)
-        .map(([key, _]) => key2Addr(key).uuid)
+        .map(([key, _]) => key2Addr(key).uuid),
     );
 
     if (!DEVFLAGS.skipInvariants) {
@@ -1082,11 +1216,11 @@ export class FastBundler extends Bundler {
     while (toDeleteNodes.length > 0) {
       const iid = ensure(
         toDeleteNodes.shift(),
-        () => `toDeleteNodes shouldn't be empty`
+        () => `toDeleteNodes shouldn't be empty`,
       );
       assert(
         !this._iid2Parents.has(iid),
-        () => `Instance still has list of parents: ${iid}`
+        () => `Instance still has list of parents: ${iid}`,
       );
       if (bundle.root !== iid) {
         visitRefsInFields(
@@ -1094,7 +1228,7 @@ export class FastBundler extends Bundler {
           (fieldInst, field) =>
             this.removeRefs(iid, fieldInst, toDeleteNodes, field),
           undefined,
-          this._rt
+          this._rt,
         );
         delete bundle.map[iid];
       }
@@ -1105,21 +1239,21 @@ export class FastBundler extends Bundler {
     parentIid: string,
     refVal: Ref,
     toDeleteNodes: string[],
-    field: Field
+    field: Field,
   ) {
     const parentKey = iidFieldKey(parentIid, field);
     const rmParentFromSet = (
       childKey: string,
-      container: Map<string, Set<string>>
+      container: Map<string, Set<string>>,
     ) => {
       const parents = ensure(
         container.get(childKey),
-        () => `Couldn't get parent list for key ${childKey}`
+        () => `Couldn't get parent list for key ${childKey}`,
       );
       assert(
         parents.has(parentKey),
         () =>
-          `Parent list for child ${childKey} doesn't include parent ${parentKey}`
+          `Parent list for child ${childKey} doesn't include parent ${parentKey}`,
       );
       parents.delete(parentKey);
       if (parents.size === 0) {
@@ -1136,18 +1270,18 @@ export class FastBundler extends Bundler {
     const parentKey = iidFieldKey(parentIid, field);
     const addParentToSet = (
       childKey: string,
-      container: Map<string, Set<string>>
+      container: Map<string, Set<string>>,
     ) => {
       if (container === this._iid2Parents) {
         assert(
           childKey !== this._bundle?.root,
-          "Added strong reference to root instance"
+          "Added strong reference to root instance",
         );
       }
       const parents = xSetDefault(container, childKey, () => new Set<string>());
       assert(
         !parents.has(parentKey),
-        () => `parentKey already used: ${parentKey}`
+        () => `parentKey already used: ${parentKey}`,
       );
       parents.add(parentKey);
     };
@@ -1157,7 +1291,7 @@ export class FastBundler extends Bundler {
   private _updateParentsForRef(
     refVal: Ref,
     field: Field,
-    updateFunc: (key: string, container: Map<string, Set<string>>) => void
+    updateFunc: (key: string, container: Map<string, Set<string>>) => void,
   ) {
     if ("__ref" in refVal) {
       const iid = refVal.__ref;
@@ -1166,14 +1300,14 @@ export class FastBundler extends Bundler {
       } else {
         assert(
           isWeakRefField(field),
-          () => `Expected weakRef, but got: ${JSON.stringify(field)}`
+          () => `Expected weakRef, but got: ${JSON.stringify(field)}`,
         );
         updateFunc(iid, this._iid2WeakRefs);
       }
     } else {
       assert(
         "__xref" in refVal,
-        () => `Expected xref, but got: ${JSON.stringify(refVal)}`
+        () => `Expected xref, but got: ${JSON.stringify(refVal)}`,
       );
       const addr = addrKey(refVal.__xref);
       if (isStrongRefField(field)) {
@@ -1181,7 +1315,7 @@ export class FastBundler extends Bundler {
       } else {
         assert(
           isWeakRefField(field),
-          () => `Expected weakRef, but got: ${JSON.stringify(field)}`
+          () => `Expected weakRef, but got: ${JSON.stringify(field)}`,
         );
         updateFunc(addr, this._xref2WeakRefs);
       }
@@ -1203,14 +1337,14 @@ export class FastBundler extends Bundler {
     this._xref2Parents.clear();
     this._xref2WeakRefs.clear();
 
-    Object.entries(bundle.map).forEach(([iid, json]) =>
+    for (const iid of Object.keys(bundle.map)) {
       visitRefsInFields(
-        json,
+        bundle.map[iid],
         (fieldInst, field) => this.addRefs(iid, fieldInst, field),
         undefined,
-        this._rt
-      )
-    );
+        this._rt,
+      );
+    }
 
     this.assertFastBundleInvariants();
   }
@@ -1224,7 +1358,7 @@ export class FastBundler extends Bundler {
           uuid: ensure(this._uuid, () => `uuid is not set`),
           iid,
         }),
-        `objByAddr missing iid ${iid}`
+        `objByAddr missing iid ${iid}`,
       );
       const cls = this._instUtil.tryGetInstClass(inst);
       return cls?.name;
@@ -1236,66 +1370,63 @@ export class FastBundler extends Bundler {
           const parentIid = iidFieldKey2Iid(addrFieldKey);
           const parentField = iidFieldKey2Field(addrFieldKey);
           return `(${iid2ClassName(
-            parentIid
+            parentIid,
           )}.${parentField} IID:${parentIid})`;
         })
         .join(", ");
 
     // Assertions for the bundle internal nodes:
-    const errors = withoutNils(
-      Object.keys(bundle.map).map((iid) => {
-        if (iid !== bundle.root) {
+    const errors: string[] = [];
+    for (const iid of Object.keys(bundle.map)) {
+      if (iid !== bundle.root) {
+        const parents = this._iid2Parents.get(iid);
+        if (!parents) {
           // Assert that every node in the bundle is reachable
-          if (!this._iid2Parents.has(iid)) {
-            return `Unreachable instance of type ${bundle.map[iid].__type} found (IID ${iid})`;
-          }
-          const parents = ensure(
-            this._iid2Parents.get(iid),
-            () => `Couldn't get strong references to ${iid}`
+          errors.push(
+            `Unreachable instance of type ${bundle.map[iid].__type} found (IID ${iid})`,
           );
-
+        } else if (parents.size !== 1) {
           // Assert that every node has exactly one strong parent (i.e. the
           // model is a tree)
-          if (parents.size !== 1) {
-            return (
-              `Instance (IID ${iid}) of type ${bundle.map[iid].__type} has` +
+          errors.push(
+            `Instance (IID ${iid}) of type ${bundle.map[iid].__type} has` +
               ` multiple parents:\n` +
-              getParents(parents)
-            );
-          }
-
+              getParents(parents),
+          );
+        } else if (
           // Assert that the parent is in the tree
-          const parentIid = iidFieldKey2Iid([...parents.keys()][0]);
-          if (!(`${parentIid}` in bundle.map)) {
-            return (
-              `Instance (IID ${iid}) of type ${bundle.map[iid].__type} is in` +
+          !(iidFieldKey2Iid(parents.values().next().value!) in bundle.map)
+        ) {
+          errors.push(
+            `Instance (IID ${iid}) of type ${bundle.map[iid].__type} is in` +
               ` the bundle but its parent isn't. Parent info:` +
-              getParents(parents)
-            );
-          }
-        } else {
-          // Assert that no one strongly references the root
-          if (this._iid2Parents.has(iid)) {
-            return (
-              `Root (IID ${iid}, ${bundle.map[iid].__type}) has parents:\n` +
-              getParents(
-                ensure(
-                  this._iid2Parents.get(iid),
-                  () => `Couldn't get strong references to ${iid}`
-                )
-              )
-            );
-          }
+              getParents(parents),
+          );
         }
-        return null;
-      })
-    );
+      } else {
+        // Assert that no one strongly references the root
+        const parents = this._iid2Parents.get(iid);
+        if (parents) {
+          errors.push(
+            `Root (IID ${iid}, ${bundle.map[iid].__type}) has parents:\n` +
+              getParents(parents),
+          );
+        }
+      }
+    }
 
     // Assert that every reachable internal node is in the bundle
-    const reachableNodesNotInTheBundle = uniq([
-      ...this._iid2Parents.keys(),
-      ...this._iid2WeakRefs.keys(),
-    ]).filter((iid) => !(iid in bundle.map));
+    const reachableNodesNotInTheBundle: string[] = [];
+    for (const iid of this._iid2Parents.keys()) {
+      if (!(iid in bundle.map)) {
+        reachableNodesNotInTheBundle.push(iid);
+      }
+    }
+    for (const iid of this._iid2WeakRefs.keys()) {
+      if (!this._iid2Parents.has(iid) && !(iid in bundle.map)) {
+        reachableNodesNotInTheBundle.push(iid);
+      }
+    }
     if (reachableNodesNotInTheBundle.length !== 0) {
       errors.push(
         `Found reachable instances not in the bundle:\n` +
@@ -1306,19 +1437,19 @@ export class FastBundler extends Bundler {
                   ? getParents(
                       ensure(
                         this._iid2Parents.get(iid),
-                        () => `Couldn't get strong refs to ${iid}`
-                      )
+                        () => `Couldn't get strong refs to ${iid}`,
+                      ),
                     )
                   : `(WeakRefs)` +
                     getParents(
                       ensure(
                         this._iid2WeakRefs.get(iid),
-                        () => `Couldn't get weak refs to ${iid}`
-                      )
+                        () => `Couldn't get weak refs to ${iid}`,
+                      ),
                     )
               }`;
             })
-            .join("\n")
+            .join("\n"),
       );
     }
 
@@ -1332,7 +1463,7 @@ export class FastBundler extends Bundler {
         if (this._xref2Parents.has(key)) {
           const inst = this._addr2inst.get(key);
           const cls = maybe(inst, (nonNilInst) =>
-            this._instUtil.tryGetInstClass(nonNilInst)
+            this._instUtil.tryGetInstClass(nonNilInst),
           );
           errors.push(
             `xref ${key} of type ${cls?.name} has` +
@@ -1340,9 +1471,9 @@ export class FastBundler extends Bundler {
               getParents(
                 ensure(
                   this._xref2Parents.get(key),
-                  () => `Already checked by the if condition above`
-                )
-              )
+                  () => `Already checked by the if condition above`,
+                ),
+              ),
           );
         }
 
@@ -1353,12 +1484,12 @@ export class FastBundler extends Bundler {
         ]);
         if (
           !parents.every(
-            (parentKey) => iidFieldKey2Iid(parentKey) in bundle.map
+            (parentKey) => iidFieldKey2Iid(parentKey) in bundle.map,
           )
         ) {
           errors.push(`Parent map of xref is out of date`);
         }
-      }
+      },
     );
 
     if (errors.length > 0) {
@@ -1367,7 +1498,7 @@ export class FastBundler extends Bundler {
 
     assert(
       errors.length === 0,
-      `Bundle invariant failed\n${errors.join("\n")}`
+      `Bundle invariant failed\n${errors.join("\n")}`,
     );
   }
 }

@@ -1,7 +1,3 @@
-import fs from "fs";
-import glob from "glob";
-import L from "lodash";
-import path from "upath";
 import { ProjectMetaBundle } from "../api";
 import { logger } from "../deps";
 import { HandledError } from "../utils/error";
@@ -15,6 +11,10 @@ import {
 } from "./config-utils";
 import { ensureString } from "./lang-utils";
 import { confirmWithUser } from "./user-utils";
+import fs from "fs";
+import glob from "glob";
+import L from "lodash";
+import path from "upath";
 
 const findExtension = (filename?: string) =>
   filename?.substring(filename.indexOf(".")) ?? filename;
@@ -55,7 +55,8 @@ export function defaultResourcePath(
   project: ProjectConfig | ProjectMetaBundle | string,
   ...subpaths: string[]
 ) {
-  const projectName = L.isString(project) ? project : project.projectName;
+  const projectName =
+    typeof project === "string" ? project : project.projectName;
   return path.join(
     context.config.defaultPlasmicDir,
     L.snakeCase(projectName),
@@ -173,8 +174,8 @@ export async function writeFileContent(
   content: string | Buffer,
   opts: { force?: boolean } = {},
 ) {
-  const path = makeFilePath(context, srcDirFilePath);
-  await writeFileContentRaw(path, content, {
+  const filePath = makeFilePath(context, srcDirFilePath);
+  await writeFileContentRaw(filePath, content, {
     yes: context.cliArgs.yes,
     ...opts,
   });
@@ -184,13 +185,13 @@ export function readFileContent(
   context: PlasmicContext,
   srcDirFilePath: string,
 ) {
-  const path = makeFilePath(context, srcDirFilePath);
-  return readFileText(path);
+  const filePath = makeFilePath(context, srcDirFilePath);
+  return readFileText(filePath);
 }
 
 export function deleteFile(context: PlasmicContext, srcDirFilePath: string) {
-  const path = makeFilePath(context, srcDirFilePath);
-  deleteFileBuffered(path);
+  const filePath = makeFilePath(context, srcDirFilePath);
+  deleteFileBuffered(filePath);
 }
 
 export function fileExists(context: PlasmicContext, srcDirFilePath: string) {
@@ -331,6 +332,10 @@ function getAllPaths(context: PlasmicContext): BundleKeyPair[] {
     if (isLocalModulePath(comp.importSpec.modulePath)) {
       pushPath(comp.importSpec, "modulePath");
     }
+    if (comp.rsc) {
+      pushPath(comp.rsc, "serverModulePath");
+      pushPath(comp.rsc, "clientModulePath");
+    }
   };
 
   const pushProject = (proj: ProjectConfig) => {
@@ -449,16 +454,16 @@ export async function withBufferedFs(f: () => Promise<void>) {
       switch (action.type) {
         case "create":
           fs.mkdirSync(path.dirname(filePath), { recursive: true });
-          // eslint-disable-next-line no-restricted-syntax
+          // oxlint-disable-next-line eslint-js/no-restricted-syntax
           fs.writeFileSync(filePath, action.content);
           break;
         case "rename":
           fs.mkdirSync(path.dirname(action.newPath), { recursive: true });
-          // eslint-disable-next-line no-restricted-syntax
+          // oxlint-disable-next-line eslint-js/no-restricted-syntax
           fs.renameSync(filePath, action.newPath);
           break;
         case "delete":
-          // eslint-disable-next-line no-restricted-syntax
+          // oxlint-disable-next-line eslint-js/no-restricted-syntax
           fs.unlinkSync(filePath);
           break;
       }
@@ -468,39 +473,39 @@ export async function withBufferedFs(f: () => Promise<void>) {
   }
 }
 
-export function writeFileText(path: string, content: string | Buffer) {
+export function writeFileText(filePath: string, content: string | Buffer) {
   if (buffering) {
-    buffer.set(path, { type: "create", content });
+    buffer.set(filePath, { type: "create", content });
   } else {
-    // eslint-disable-next-line no-restricted-syntax
-    fs.writeFileSync(path, content, "utf8");
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax
+    fs.writeFileSync(filePath, content, "utf8");
   }
 }
 
-export function readFileText(path: string): string {
+export function readFileText(filePath: string): string {
   if (buffering) {
-    const action = buffer.get(path);
+    const action = buffer.get(filePath);
     if (action) {
       switch (action.type) {
         case "create":
           return ensureString(action.content);
         case "rename":
-          // eslint-disable-next-line no-restricted-syntax
-          return fs.readFileSync(path, "utf8");
+          // oxlint-disable-next-line eslint-js/no-restricted-syntax
+          return fs.readFileSync(filePath, "utf8");
         case "delete":
           throw new HandledError("File does not exists");
       }
     }
     // If we are buffering files and the file has been renamed, only the old file path
     // exists in disk, so we need to read the content from the old file path.
-    const renamedFilePath = renamedFiles.get(path);
+    const renamedFilePath = renamedFiles.get(filePath);
     if (renamedFilePath) {
       return readFileText(renamedFilePath);
     }
   }
 
-  // eslint-disable-next-line no-restricted-syntax
-  return fs.readFileSync(path, "utf8");
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax
+  return fs.readFileSync(filePath, "utf8");
 }
 
 export function renameFileBuffered(oldPath: string, newPath: string) {
@@ -536,23 +541,23 @@ export function renameFileBuffered(oldPath: string, newPath: string) {
     renamedFiles.set(newPath, oldPath);
   } else {
     fs.mkdirSync(path.dirname(newPath), { recursive: true });
-    // eslint-disable-next-line no-restricted-syntax
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax
     fs.renameSync(oldPath, newPath);
   }
 }
 
-export function deleteFileBuffered(path: string) {
+export function deleteFileBuffered(filePath: string) {
   if (buffering) {
-    if (!existsBuffered(path)) {
+    if (!existsBuffered(filePath)) {
       throw new HandledError("File does not exists");
     }
 
-    const action = buffer.get(path);
+    const action = buffer.get(filePath);
 
     if (action) {
       switch (action.type) {
         case "create":
-          buffer.delete(path);
+          buffer.delete(filePath);
           break;
         case "rename":
           throw new HandledError("File does not exists");
@@ -560,23 +565,23 @@ export function deleteFileBuffered(path: string) {
           throw new HandledError("File does not exists");
       }
     } else {
-      buffer.set(path, { type: "delete" });
+      buffer.set(filePath, { type: "delete" });
     }
 
-    renamedFiles.delete(path);
+    renamedFiles.delete(filePath);
   } else {
-    // eslint-disable-next-line no-restricted-syntax
-    fs.unlinkSync(path);
+    // oxlint-disable-next-line eslint-js/no-restricted-syntax
+    fs.unlinkSync(filePath);
   }
 }
 
-export function existsBuffered(path: string): boolean {
+export function existsBuffered(filePath: string): boolean {
   if (buffering) {
-    if (renamedFiles.has(path)) {
+    if (renamedFiles.has(filePath)) {
       return true;
     }
 
-    const action = buffer.get(path);
+    const action = buffer.get(filePath);
     if (action) {
       switch (action.type) {
         case "create":
@@ -589,6 +594,6 @@ export function existsBuffered(path: string): boolean {
     }
   }
 
-  // eslint-disable-next-line no-restricted-syntax
-  return fs.existsSync(path);
+  // oxlint-disable-next-line eslint-js/no-restricted-syntax
+  return fs.existsSync(filePath);
 }

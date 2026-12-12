@@ -3,7 +3,7 @@ import { test } from "../fixtures/test";
 
 import bundles from "../bundles";
 import { NumberInteractionsArena } from "../models/arenas/number-interactions";
-import { goToProject } from "../utils/studio-utils";
+import { clickInCanvas, goToProject } from "../utils/studio-utils";
 
 const BUNDLE_NAME = "state-management";
 
@@ -19,7 +19,7 @@ test.describe("state-management-numbers-interactions", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -30,7 +30,7 @@ test.describe("state-management-numbers-interactions", () => {
     await models.studio.switchArena("number interactions");
     const arena = await NumberInteractionsArena.init(page);
 
-    await arena.setToButton.click({ force: true });
+    await clickInCanvas(arena.setToButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -44,7 +44,7 @@ test.describe("state-management-numbers-interactions", () => {
       },
     ]);
 
-    await arena.incrementButton.click({ force: true });
+    await clickInCanvas(arena.incrementButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -57,7 +57,7 @@ test.describe("state-management-numbers-interactions", () => {
       },
     ]);
 
-    await arena.decrementButton.click({ force: true });
+    await clickInCanvas(arena.decrementButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -70,7 +70,7 @@ test.describe("state-management-numbers-interactions", () => {
       },
     ]);
 
-    await arena.clearButton.click({ force: true });
+    await clickInCanvas(arena.clearButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -85,46 +85,46 @@ test.describe("state-management-numbers-interactions", () => {
 
     await models.studio.withinLiveMode(async (liveFrame) => {
       await expect(
-        liveFrame.locator("#plasmic-app div").filter({ hasText: "0" }).first()
+        liveFrame.locator("#plasmic-app div").filter({ hasText: "0" }).first(),
       ).toBeVisible();
       await expect(
         liveFrame
           .locator("#plasmic-app div")
           .filter({ hasText: JSON.stringify({ numberVar: 0 }) })
-          .first()
+          .first(),
       ).toBeVisible();
 
       await liveFrame.getByRole("button", { name: "Set to" }).click();
       await expect(
-        liveFrame.locator("#plasmic-app div").filter({ hasText: "10" }).first()
+        liveFrame.locator("#plasmic-app div").filter({ hasText: "10" }).first(),
       ).toBeVisible();
       await expect(
         liveFrame
           .locator("#plasmic-app div")
           .filter({ hasText: JSON.stringify({ numberVar: 10 }) })
-          .first()
+          .first(),
       ).toBeVisible();
 
       await liveFrame.getByRole("button", { name: "Increment" }).click();
       await expect(
-        liveFrame.locator("#plasmic-app div").filter({ hasText: "11" }).first()
+        liveFrame.locator("#plasmic-app div").filter({ hasText: "11" }).first(),
       ).toBeVisible();
       await expect(
         liveFrame
           .locator("#plasmic-app div")
           .filter({ hasText: JSON.stringify({ numberVar: 11 }) })
-          .first()
+          .first(),
       ).toBeVisible();
 
       await liveFrame.getByRole("button", { name: "Decrement" }).click();
       await expect(
-        liveFrame.locator("#plasmic-app div").filter({ hasText: "10" }).first()
+        liveFrame.locator("#plasmic-app div").filter({ hasText: "10" }).first(),
       ).toBeVisible();
       await expect(
         liveFrame
           .locator("#plasmic-app div")
           .filter({ hasText: JSON.stringify({ numberVar: 10 }) })
-          .first()
+          .first(),
       ).toBeVisible();
 
       await liveFrame.getByRole("button", { name: "Clear" }).click();
@@ -132,7 +132,7 @@ test.describe("state-management-numbers-interactions", () => {
         liveFrame
           .locator("#plasmic-app div")
           .filter({ hasText: JSON.stringify({}) })
-          .first()
+          .first(),
       ).toBeVisible();
     });
   });

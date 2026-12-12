@@ -1,5 +1,5 @@
 {
-  "version": "2.0.4",
+  "version": "2.0.13",
   "description": "Low-level fetcher for downloading Plasmic project bundles from the Plasmic API.",
   "homepage": "https://www.plasmic.app",
   "repository": {
@@ -28,9 +28,8 @@
     "build": "pnpm build:types && pnpm build:index",
     "build:types": "tsc",
     "build:index": "node ../../build.mjs ./src/index.ts",
-    "yalcp": "yalc publish --push",
-    "test": "TEST_CWD=`pwd` pnpm -w test",
-    "lint": "eslint",
+    "test": "vitest run",
+    "lint": "oxlint",
     "prepublishOnly": "npm run build",
     "postpublish": "bash ../../scripts/publish-api-doc-model.sh",
     "size": "size-limit",
@@ -46,7 +45,9 @@
   ],
   "devDependencies": {
     "@types/node": "^20.19.43",
-    "typescript": "^5.2.2"
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   },
   "publishConfig": {
     "access": "public"

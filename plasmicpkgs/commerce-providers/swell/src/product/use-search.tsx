@@ -2,6 +2,7 @@
   Forked from https://github.com/vercel/commerce/tree/main/packages/swell/src
   Changes: Added count as a parameter to input
 */
+
 import type { SearchProductsHook } from "@plasmicpkgs/commerce";
 import {
   HookSWRInput,
@@ -54,7 +55,7 @@ export const handler: SWRHook<SearchProductsHook> = {
     const includedCategories = includeSubCategories
       ? walkCategoryTree(
           categories?.find((category) => category.id === categoryId),
-          categories
+          categories,
         )
       : undefined;
 
@@ -78,7 +79,7 @@ export const handler: SWRHook<SearchProductsHook> = {
 
     return {
       products: products.map((product: SwellProduct) =>
-        normalizeProduct(product)
+        normalizeProduct(product),
       ),
       found: products.length > 0,
     };

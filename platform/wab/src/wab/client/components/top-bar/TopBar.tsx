@@ -1,7 +1,10 @@
 /** @format */
 
+<<<<<<< HEAD
 import { useContextMenu } from "@/wab/client/components/ContextMenu";
 import { shouldHideForRestrictedUser } from "@/wab/client/ep/dashboard-restriction";
+=======
+>>>>>>> upstream/master
 import { PublicLink } from "@/wab/client/components/PublicLink";
 import { usePreviewCtx } from "@/wab/client/components/live/PreviewCtx";
 import {
@@ -9,6 +12,8 @@ import {
   TextAndShortcut,
 } from "@/wab/client/components/menu-builder";
 import { AvatarGallery } from "@/wab/client/components/studio/Avatar";
+import { ExperimentsMenu } from "@/wab/client/components/top-bar/ExperimentsMenu";
+import { ExperimentsState } from "@/wab/client/components/top-bar/ExperimentsState";
 import { Icon } from "@/wab/client/components/widgets/Icon";
 import Select from "@/wab/client/components/widgets/Select";
 import { useAppCtx, useTopFrameApi } from "@/wab/client/contexts/AppContexts";
@@ -21,7 +26,7 @@ import {
   STUDIO_ONBOARDING_TUTORIALS,
   STUDIO_ONBOARDING_TUTORIALS_LIST,
 } from "@/wab/client/tours/tutorials/tutorials-meta";
-import { ensure, spawn, withoutNils } from "@/wab/shared/common";
+import { ensure, isNonNil, spawn } from "@/wab/shared/common";
 import {
   isCodeComponent,
   isFrameComponent,
@@ -29,9 +34,9 @@ import {
   isReusableComponent,
 } from "@/wab/shared/core/components";
 import { isAdminTeamEmail } from "@/wab/shared/devflag-utils";
+import { getVisibleExperiments } from "@/wab/shared/experiments";
 import { pruneUnusedImageAssets } from "@/wab/shared/prune-site";
 import { APP_ROUTES } from "@/wab/shared/route/app-routes";
-import { fillRoute } from "@/wab/shared/route/route";
 import { naturalSort } from "@/wab/shared/sort";
 import {
   canEditProjectConfig,
@@ -43,8 +48,6 @@ import { observer } from "mobx-react";
 import { ok } from "neverthrow";
 import React from "react";
 import useSWR from "swr";
-
-export const outlineModes = ["blocks", "inlines", "all"];
 
 interface TopBarProps {
   preview?: boolean;
@@ -77,6 +80,20 @@ function _TopBar({ preview }: TopBarProps) {
 
   const uiConfig = studioCtx.getCurrentUiConfig();
 
+  const isAdmin = isAdminTeamEmail(appCtx.selfInfo?.email, appCtx.appConfig);
+  const experimentsState = React.useMemo(
+    () =>
+      new ExperimentsState(
+        studioCtx,
+        getVisibleExperiments(appCtx.appConfig.experiments, isAdmin),
+      ),
+    [studioCtx, appCtx.appConfig.experiments, isAdmin],
+  );
+  const showExperiments =
+    !isWhiteLabelUser &&
+    !studioCtx.contentEditorMode &&
+    experimentsState.experiments.length > 0;
+
   const menu = canEditProjectConfig(uiConfig)
     ? () => {
         const builder = new MenuBuilder();
@@ -92,7 +109,7 @@ function _TopBar({ preview }: TopBarProps) {
                   onClick={() => topFrameApi.setShowProjectNameModal(true)}
                 >
                   Rename project
-                </Menu.Item>
+                </Menu.Item>,
               );
             }
 
@@ -103,7 +120,7 @@ function _TopBar({ preview }: TopBarProps) {
                   onClick={() => topFrameApi.setShowCloneProjectModal(true)}
                 >
                   Duplicate project
-                </Menu.Item>
+                </Menu.Item>,
               );
             }
           });
@@ -119,13 +136,17 @@ function _TopBar({ preview }: TopBarProps) {
                   }}
                 >
                   Configure custom app host
-                </Menu.Item>
+                </Menu.Item>,
               );
-              // After RSCs are released, only show auth config if the app already uses it
+              // Only show auth config if the app already uses it
               const showAuth =
+<<<<<<< HEAD
                 (!appCtx.appConfig.rscRelease ||
                   studioCtx.siteInfo.hasAppAuth) &&
                 !isRestrictedUser;
+=======
+                studioCtx.siteInfo.hasAppAuth && !isWhiteLabelUser;
+>>>>>>> upstream/master
               if (showAuth) {
                 push2(
                   <Menu.Item
@@ -135,7 +156,7 @@ function _TopBar({ preview }: TopBarProps) {
                     }}
                   >
                     Configure app authentication
-                  </Menu.Item>
+                  </Menu.Item>,
                 );
               }
 
@@ -151,13 +172,13 @@ function _TopBar({ preview }: TopBarProps) {
                       ? "Disable"
                       : "Enable"}{" "}
                     localization framework integration
-                  </Menu.Item>
+                  </Menu.Item>,
                 );
               }
 
               if (
                 appCtx.appConfig.secretApiTokenTeams?.includes(
-                  studioCtx.siteInfo.teamId ?? ""
+                  studioCtx.siteInfo.teamId ?? "",
                 )
               ) {
                 push2(
@@ -168,7 +189,7 @@ function _TopBar({ preview }: TopBarProps) {
                     }}
                   >
                     Regenerate secret project API token
-                  </Menu.Item>
+                  </Menu.Item>,
                 );
               }
 
@@ -181,15 +202,22 @@ function _TopBar({ preview }: TopBarProps) {
                     }}
                   >
                     Configure Studio UI for project
-                  </Menu.Item>
+                  </Menu.Item>,
                 );
               }
             });
 
-            const isAdmin = isAdminTeamEmail(
-              appCtx.selfInfo?.email,
-              appCtx.appConfig
-            );
+            if (showExperiments) {
+              builder.genSection(undefined, (push2) => {
+                push2(
+                  <ExperimentsMenu
+                    key="experiments"
+                    state={experimentsState}
+                  />,
+                );
+              });
+            }
+
             if (isAdmin || appCtx.appConfig.debug) {
               builder.genSection("Debug", (push2) => {
                 builder.genSub("Optimization", (push3) => {
@@ -201,7 +229,7 @@ function _TopBar({ preview }: TopBarProps) {
                           studioCtx.change(() => {
                             studioCtx.tplMgr().cleanRedundantOverrides();
                             return ok();
-                          })
+                          }),
                         );
                         notification.info({
                           message: `Redundant overrides have been cleaned. You can run this again every time you want to clean them.`,
@@ -209,7 +237,7 @@ function _TopBar({ preview }: TopBarProps) {
                       }}
                     >
                       Remove redundant overrides
-                    </Menu.Item>
+                    </Menu.Item>,
                   );
                   push3(
                     <Menu.Item
@@ -218,18 +246,18 @@ function _TopBar({ preview }: TopBarProps) {
                         spawn(
                           studioCtx.change(() => {
                             const pruned = pruneUnusedImageAssets(
-                              studioCtx.site
+                              studioCtx.site,
                             );
                             notification.success({
                               message: `Pruned ${pruned.size} assets`,
                             });
                             return ok();
-                          })
+                          }),
                         );
                       }}
                     >
                       Remove unused image assets
-                    </Menu.Item>
+                    </Menu.Item>,
                   );
                   push3(
                     <Menu.Item
@@ -247,18 +275,18 @@ function _TopBar({ preview }: TopBarProps) {
 
                             notification.success({
                               message: `Fixed ${Object.keys(
-                                result.total
+                                result.total,
                               )} invisible elements in ${
                                 Object.keys(result.changesByComponent).length
                               }`,
                             });
                             return ok();
-                          })
+                          }),
                         );
                       }}
                     >
                       Lint and fix invisible elements
-                    </Menu.Item>
+                    </Menu.Item>,
                   );
                 });
                 if (isAdmin) {
@@ -268,8 +296,8 @@ function _TopBar({ preview }: TopBarProps) {
                       onClick={() => {
                         spawn(
                           topFrameApi.toggleAdminMode(
-                            !appCtx.selfInfo?.adminModeDisabled
-                          )
+                            !appCtx.selfInfo?.adminModeDisabled,
+                          ),
                         );
                       }}
                     >
@@ -279,7 +307,7 @@ function _TopBar({ preview }: TopBarProps) {
                           : "Disable"}
                       </strong>{" "}
                       admin mode
-                    </Menu.Item>
+                    </Menu.Item>,
                   );
 
                   push2(
@@ -309,7 +337,7 @@ function _TopBar({ preview }: TopBarProps) {
                           </Menu.Item>
                         );
                       })}
-                    </Menu.SubMenu>
+                    </Menu.SubMenu>,
                   );
 
                   builder.genSub("Site-splitting utils", (push3) => {
@@ -323,7 +351,7 @@ function _TopBar({ preview }: TopBarProps) {
                         }
                       >
                         Convert page hrefs to local pages
-                      </Menu.Item>
+                      </Menu.Item>,
                     );
                   });
                 }
@@ -334,11 +362,10 @@ function _TopBar({ preview }: TopBarProps) {
 
         return builder.build({
           menuName: "project-menu",
+          keepSubMenusOpen: showExperiments,
         });
       }
     : undefined;
-
-  const contextMenuProps = useContextMenu({ menu });
 
   const brand =
     (uiConfig.brand && Object.keys(uiConfig.brand).length > 0
@@ -348,13 +375,13 @@ function _TopBar({ preview }: TopBarProps) {
     appCtx.appConfig.brands?.[""];
 
   const previewPages = previewCtx.studioCtx.site.components.filter((c) =>
-    isPageComponent(c)
+    isPageComponent(c),
   );
   const previewComponents = previewCtx.studioCtx.site.components.filter(
-    (c) => isReusableComponent(c) && !isCodeComponent(c)
+    (c) => isReusableComponent(c) && !isCodeComponent(c),
   );
   const previewArtboards = previewCtx.studioCtx.site.components.filter((c) =>
-    isFrameComponent(c)
+    isFrameComponent(c),
   );
 
   return (
@@ -369,15 +396,14 @@ function _TopBar({ preview }: TopBarProps) {
         }
         mode={preview ? "preview" : undefined}
         hideAvatar
-        freeTrial={{
-          team,
-        }}
+        // Projects outside an org (e.g. in a playground) have no trial.
+        freeTrial={team ? { team } : { render: () => null }}
         logoLink={{
           render: (props) => (
             <Tooltip title={brand.logoTooltip ?? "Back to dashboard"}>
               <PublicLink
                 {...props}
-                href={brand.logoHref ?? fillRoute(APP_ROUTES.dashboard, {})}
+                href={brand.logoHref ?? APP_ROUTES.dashboard.fill({})}
               >
                 {brand.logoImgSrc ? (
                   <img src={brand.logoImgSrc} style={{ maxHeight: 40 }} />
@@ -397,7 +423,11 @@ function _TopBar({ preview }: TopBarProps) {
           children: studioCtx.siteInfo.name,
         }}
         projectMenu={{
-          props: { ...contextMenuProps, "data-test-id": "project-menu-btn" },
+          props: {
+            menu,
+            autoFocusMenu: true,
+            "data-test-id": "project-menu-btn",
+          },
           wrap: (n) =>
             studioCtx.canEditProject() && canEditProjectConfig(uiConfig)
               ? n
@@ -419,7 +449,7 @@ function _TopBar({ preview }: TopBarProps) {
         }}
         avatar={{
           render: () => (
-            <AvatarGallery users={withoutNils([appCtx.selfInfo])} />
+            <AvatarGallery users={[appCtx.selfInfo].filter(isNonNil)} />
           ),
         }}
         play={{
@@ -448,13 +478,10 @@ function _TopBar({ preview }: TopBarProps) {
 
           ...{ "data-test-id": "exit-live-mode-btn" },
         }}
-        codeButton={
-          studioCtx.contentEditorMode || isWhiteLabelUser
-            ? {
-                render: () => null,
-              }
-            : {}
-        }
+        codeButton={{
+          wrap: (node) =>
+            studioCtx.contentEditorMode || isWhiteLabelUser ? null : node,
+        }}
         zoomButton={{}}
         viewButton={{}}
         shareButton={
@@ -473,11 +500,10 @@ function _TopBar({ preview }: TopBarProps) {
           },
         }}
         aiButton={{
-          wrap: studioCtx.uiCopilotEnabled() ? undefined : () => null,
+          wrap: studioCtx.chatCopilotEnabled() ? undefined : () => null,
           props: {
-            active: studioCtx.showUiCopilot,
-            onClick: () =>
-              studioCtx.openUiCopilotDialog(!studioCtx.showUiCopilot),
+            active: studioCtx.isCopilotChatOpen,
+            onClick: () => spawn(topFrameApi.toggleCopilotChat()),
           },
         }}
         // TODO: We are currently not showing the live popout button on
@@ -502,7 +528,7 @@ function _TopBar({ preview }: TopBarProps) {
                               {
                                 ensure(
                                   c.pageMeta,
-                                  "Page component is expected to have page meta"
+                                  "Page component is expected to have page meta",
                                 ).path
                               }
                               )
@@ -522,7 +548,7 @@ function _TopBar({ preview }: TopBarProps) {
                               />
                               {c.name}
                             </Select.Option>
-                          )
+                          ),
                         )}
                       </Select.OptionGroup>
                     )}
@@ -541,9 +567,9 @@ function _TopBar({ preview }: TopBarProps) {
                 onChange: (uuid) => {
                   const component = ensure(
                     previewCtx.studioCtx.site.components.find(
-                      (c) => c.uuid == uuid
+                      (c) => c.uuid == uuid,
                     ),
-                    "Could not find component with selected UUID"
+                    "Could not find component with selected UUID",
                   );
                   void previewCtx.pushComponent(component);
                 },
@@ -551,10 +577,7 @@ function _TopBar({ preview }: TopBarProps) {
             : null
         }
         variantsComboSelect={{}}
-        plasmicAdminMode={
-          isAdminTeamEmail(appCtx.selfInfo?.email, appCtx.appConfig) &&
-          appCtx.selfInfo?.adminModeDisabled
-        }
+        plasmicAdminMode={isAdmin && appCtx.selfInfo?.adminModeDisabled}
       />
     </>
   );

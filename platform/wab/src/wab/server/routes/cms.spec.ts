@@ -1,4 +1,15 @@
-/** @jest-environment node */
+/** @vitest-environment node */
+
+import {
+  PublicApiTester,
+  SharedApiTester,
+  expectStatus,
+} from "@/wab/server/__testonly__/api-tester";
+import {
+  createBackend,
+  createDatabase,
+} from "@/wab/server/__testonly__/backend-util";
+import { getDefaultConnection } from "@/wab/server/db/DbCon";
 import { seedTestUserAndProjects } from "@/wab/server/db/DbInit";
 import { DbMgr, normalActor } from "@/wab/server/db/DbMgr";
 import {
@@ -7,13 +18,7 @@ import {
   CmsTable,
   User,
 } from "@/wab/server/entities/Entities";
-import {
-  PublicApiTester,
-  SharedApiTester,
-  expectStatus,
-} from "@/wab/server/test/api-tester";
-import { createBackend, createDatabase } from "@/wab/server/test/backend-util";
-import { CmsMetaType } from "@/wab/shared/ApiSchema";
+import { CmsDatabaseId, CmsMetaType } from "@/wab/shared/ApiSchema";
 
 describe("CMS public routes", () => {
   let api: SharedApiTester;
@@ -40,6 +45,8 @@ describe("CMS public routes", () => {
   let dogLover1: CmsRow;
   let dogLover2: CmsRow;
 
+  let otherDatabase: CmsDatabase;
+
   beforeAll(async () => {
     const {
       dburi,
@@ -52,7 +59,7 @@ describe("CMS public routes", () => {
         {
           email: "user@example.com",
         },
-        0
+        0,
       );
       user = userAndProjects.user;
 
@@ -136,10 +143,10 @@ describe("CMS public routes", () => {
                         num % 15 === 0
                           ? "fizzbuzz"
                           : num % 3 === 0
-                          ? "fizz"
-                          : num % 5 === 0
-                          ? "buzz"
-                          : null,
+                            ? "fizz"
+                            : num % 5 === 0
+                              ? "buzz"
+                              : null,
                       draft: false,
                       secretNum: 120 - num,
                     },
@@ -148,10 +155,10 @@ describe("CMS public routes", () => {
                         num % 15 === 0
                           ? "FIZZBUZZ"
                           : num % 3 === 0
-                          ? "FIZZ"
-                          : num % 5 === 0
-                          ? "BUZZ"
-                          : null,
+                            ? "FIZZ"
+                            : num % 5 === 0
+                              ? "BUZZ"
+                              : null,
                     },
                   }
                 : undefined,
@@ -162,15 +169,15 @@ describe("CMS public routes", () => {
                   num % 15 === 0
                     ? "fizzbuzz"
                     : num % 3 === 0
-                    ? "fizz"
-                    : num % 5 === 0
-                    ? "buzz"
-                    : null,
+                      ? "fizz"
+                      : num % 5 === 0
+                        ? "buzz"
+                        : null,
                 draft: true,
               },
             },
           };
-        })
+        }),
       );
 
       // Create animal table
@@ -265,6 +272,7 @@ describe("CMS public routes", () => {
               unique: false,
               type: CmsMetaType.LIST,
               fields: [
+                // @ts-expect-error Older API-created fields could omit defaults.
                 {
                   identifier: "ref",
                   name: "Ref",
@@ -275,7 +283,6 @@ describe("CMS public routes", () => {
                   unique: false,
                   type: CmsMetaType.REF,
                   tableId: humanTable.id,
-                  defaultValueByLocale: {},
                 },
               ],
               defaultValueByLocale: {},
@@ -390,6 +397,29 @@ describe("CMS public routes", () => {
           },
         },
       });
+
+      const archived = await db.createCmsTable({
+        databaseId: database.id,
+        identifier: "archived",
+        name: "Archived",
+      });
+      await db.updateCmsTable(archived.id, { isArchived: true });
+      const deleted = await db.createCmsTable({
+        databaseId: database.id,
+        identifier: "deleted",
+        name: "Deleted",
+      });
+      await db.deleteCmsTable(deleted.id);
+
+      otherDatabase = await db.createCmsDatabase({
+        name: "Other database",
+        workspaceId: workspace.id,
+      });
+      await db.createCmsTable({
+        databaseId: otherDatabase.id,
+        identifier: "other",
+        name: "Other",
+      });
     });
 
     const { host, cleanup: cleanupBackend } = await createBackend(dburi);
@@ -442,7 +472,7 @@ describe("CMS public routes", () => {
       });
     });
 
-    it("responds 403 if x-plasmic-api-cms-tokens is invalid", async () => {
+    it("responds 401 if x-plasmic-api-cms-tokens is invalid", async () => {
       const res =
         await publicApi.tsRestClient.publicCmsReadsContract.queryTable({
           params: {
@@ -455,9 +485,9 @@ describe("CMS public routes", () => {
         });
       const {
         body: { error },
-      } = expectStatus(res, 403);
+      } = expectStatus(res, 401);
       expect(error).toMatchObject({
-        statusCode: 403,
+        statusCode: 401,
       });
     });
 
@@ -568,7 +598,7 @@ describe("CMS public routes", () => {
 
       const publicTokenRes =
         await publicApi.tsRestClient.publicCmsReadsContract.queryTable(
-          draftRequest
+          draftRequest,
         );
       const {
         body: { error },
@@ -1046,7 +1076,7 @@ describe("CMS public routes", () => {
 
       const publicTokenRes =
         await publicApi.tsRestClient.publicCmsReadsContract.countTable(
-          draftRequest
+          draftRequest,
         );
       const {
         body: { error },
@@ -1133,6 +1163,71 @@ describe("CMS public routes", () => {
     });
   });
 
+  describe.each(["queryTable", "countTable"] as const)(
+    "%s table and database access",
+    (route) => {
+      const request = (
+        dbId: CmsDatabaseId,
+        tableIdentifier: string,
+        opts: { token?: string; draft?: boolean } = {},
+      ) =>
+        publicApi.tsRestClient.publicCmsReadsContract[route]({
+          params: { dbId, tableIdentifier },
+          query: opts.draft ? { draft: "1" } : {},
+          ...(opts.token
+            ? { extraHeaders: { "x-plasmic-api-cms-tokens": opts.token } }
+            : {}),
+        });
+
+      it("uses at most four CMS reads for a token-authenticated request", async () => {
+        const { logger } = await getDefaultConnection();
+        const queries = vi.spyOn(logger, "logQuery");
+        expectStatus(
+          await request(otherDatabase.id, "other", {
+            token: `${otherDatabase.id}:${otherDatabase.publicToken}`,
+          }),
+          200,
+        );
+        // Shared request middleware also reads dev_flag_overrides.
+        const reads = queries.mock.calls.filter(
+          ([sql]) =>
+            /^SELECT/i.test(sql) && !sql.includes('FROM "dev_flag_overrides"'),
+        );
+        expect(reads.length).toBeGreaterThan(0);
+        expect(reads.length).toBeLessThanOrEqual(4);
+      });
+
+      it("rejects a token for a different database", async () => {
+        expectStatus(await request(otherDatabase.id, "other"), 401);
+      });
+
+      it("scopes table identifiers to the requested database", async () => {
+        expectStatus(await request(database.id, "other"), 404);
+      });
+
+      it.each(["archived", "deleted", "nonexistent"])(
+        "returns 404 for the %s table with published or draft access",
+        async (identifier) => {
+          expectStatus(await request(database.id, identifier), 404);
+          expectStatus(
+            await request(database.id, identifier, {
+              token: `${database.id}:${database.secretToken}`,
+              draft: true,
+            }),
+            404,
+          );
+        },
+      );
+
+      it("checks draft access before looking up a missing table", async () => {
+        expectStatus(
+          await request(database.id, "nonexistent", { draft: true }),
+          403,
+        );
+      });
+    },
+  );
+
   describe("getDatabase", () => {
     it("returns public database info", async () => {
       const res =
@@ -1170,6 +1265,135 @@ describe("CMS public routes", () => {
       });
       expect(body).toHaveProperty("publicToken");
       expect(body).not.toHaveProperty("secretToken");
+
+      const { identifier, schema } = body.tables.find(
+        (t) => t.id === humanTable.id,
+      )!;
+      await api.put(`/cms/databases/${database.id}/tables`, {
+        tables: [{ identifier, schema }],
+      });
+    });
+  });
+
+  // Runs last since it adds a table to the database.
+  describe("publicCmsWritesContract", () => {
+    function secretHeaders() {
+      return {
+        "x-plasmic-api-cms-tokens": `${database.id}:${database.secretToken}`,
+      };
+    }
+
+    it("responds 400 if a table schema field lacks defaultValueByLocale", async () => {
+      const res =
+        await publicApi.tsRestClient.publicCmsWritesContract.upsertDatabaseTables(
+          {
+            params: { dbId: database.id },
+            body: {
+              tables: [
+                {
+                  identifier: "invalid",
+                  name: "Invalid",
+                  schema: {
+                    fields: [{ identifier: "title", type: CmsMetaType.TEXT }],
+                  },
+                },
+              ],
+            },
+            extraHeaders: secretHeaders(),
+          },
+        );
+      expect(expectStatus(res, 400).body.error.issues).toMatchObject({
+        body: [
+          expect.stringContaining(
+            "tables.0.schema.fields.0.defaultValueByLocale",
+          ),
+        ],
+      });
+    });
+
+    it("rolls back table deletions when a new table lacks a name", async () => {
+      await expect(
+        api.put(`/cms/databases/${database.id}/tables`, {
+          deleteUnspecified: true,
+          tables: [{ identifier: "unnamed" }],
+        }),
+      ).rejects.toThrow('Table "unnamed" must have a name');
+      const current = await api.getCmsDatabase(database.id);
+      expect(current.tables.map((t) => t.id)).toContain(table.id);
+    });
+
+    it("creates, updates, publishes, and deletes rows", async () => {
+      const client = publicApi.tsRestClient.publicCmsWritesContract;
+      await api.put(`/cms/databases/${database.id}/tables`, {
+        tables: [
+          {
+            name: "Notes",
+            identifier: "notes",
+            schema: {
+              fields: [
+                {
+                  identifier: "title",
+                  type: CmsMetaType.TEXT,
+                  defaultValueByLocale: { "": "Draft" },
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      const createRes = await client.createRows({
+        params: { dbId: database.id, tableIdentifier: "notes" },
+        query: {},
+        body: { rows: [{ identifier: "first", data: null }] },
+        extraHeaders: secretHeaders(),
+      });
+      const {
+        body: {
+          rows: [created],
+        },
+      } = expectStatus(createRes, 200);
+      expect(created).toMatchObject({
+        identifier: "first",
+        data: null,
+        draftData: { title: "Draft" },
+      });
+
+      const updateRes = await client.updateRow({
+        params: { rowId: created.id },
+        query: { publish: "1" },
+        body: { data: { title: "Published" } },
+        extraHeaders: secretHeaders(),
+      });
+      const { body: updated } = expectStatus(updateRes, 200);
+      expect(updated).toMatchObject({
+        id: created.id,
+        data: { title: "Published" },
+      });
+
+      const publishRes = await client.publishRow({
+        params: { rowId: created.id },
+        extraHeaders: secretHeaders(),
+      });
+      expectStatus(publishRes, 200);
+
+      const deleteRes = await client.deleteRow({
+        params: { rowId: created.id },
+        extraHeaders: secretHeaders(),
+      });
+      const { body: deleted } = expectStatus(deleteRes, 200);
+      expect(deleted).toEqual({});
+    });
+
+    it("responds 400 if rows is missing", async () => {
+      const res =
+        await publicApi.tsRestClient.publicCmsWritesContract.createRows({
+          params: { dbId: database.id, tableIdentifier: "notes" },
+          query: {},
+          body: {} as { rows: [] },
+          extraHeaders: secretHeaders(),
+        });
+      expectStatus(res, 400);
     });
   });
 });

@@ -1,12 +1,13 @@
 // So we should just be transforming the angle to 90 - angle.
+
 import Dial from "@/wab/client/components/style-controls/Dial.svg";
 import { PlainLinkButton } from "@/wab/client/components/widgets";
 import { useStudioCtx } from "@/wab/client/studio-ctx/StudioCtx";
-import { deg2rad, ensure, rad2deg } from "@/wab/shared/common";
 import {
   XDraggable,
   XDraggableEvent,
 } from "@/wab/commons/components/XDraggable";
+import { deg2rad, ensure, rad2deg } from "@/wab/shared/common";
 import $ from "jquery";
 import L from "lodash";
 import * as React from "react";
@@ -45,7 +46,14 @@ export function AngleDial({ angle, onChange }: AngleDialProps) {
   const container = useRef<HTMLDivElement>(null);
 
   const track = (e: XDraggableEvent) => {
-    const containerOffset = ensure($(ensure(container.current)).offset());
+    const dial = ensure(
+      container.current,
+      "Expected the angle dial to be mounted while dragging",
+    );
+    const containerOffset = ensure(
+      $(dial).offset(),
+      "Expected the angle dial's page offset while dragging",
+    );
     const left = e.mouseEvent.pageX - containerOffset.left;
     const top = e.mouseEvent.pageY - containerOffset.top;
     // eslint-disable-next-line @typescript-eslint/no-shadow

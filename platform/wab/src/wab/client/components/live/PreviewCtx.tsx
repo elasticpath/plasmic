@@ -1,4 +1,4 @@
-import { parseProjectLocation, parseRoute } from "@/wab/client/cli-routes";
+import { parseProjectLocation } from "@/wab/client/cli-routes";
 import { showCanvasPageNavigationNotification } from "@/wab/client/components/canvas/studio-canvas-util";
 import { ClientPinManager } from "@/wab/client/components/variants/ClientPinManager";
 import { HostFrameCtx } from "@/wab/client/frame-ctx/host-frame-ctx";
@@ -13,13 +13,7 @@ import {
   isGlobalVariant,
 } from "@/wab/shared/Variants";
 import { toVarName } from "@/wab/shared/codegen/util";
-import {
-  ensure,
-  hackyCast,
-  spawn,
-  spawnWrapper,
-  tuple,
-} from "@/wab/shared/common";
+import { ensure, hackyCast, spawn, tuple } from "@/wab/shared/common";
 import {
   allComponentNonStyleVariants,
   allComponentVariants,
@@ -31,14 +25,15 @@ import {
   SEARCH_PARAM_BRANCH,
   mkProjectLocation,
 } from "@/wab/shared/route/app-routes";
-import { Route, fillRoute } from "@/wab/shared/route/route";
+import { Route } from "@/wab/shared/route/route";
 import {
   getMatchingPagePathParams,
+  joinDecodedSegments,
   substituteUrlParams,
 } from "@/wab/shared/utils/url-utils";
 import * as Sentry from "@sentry/browser";
 import { notification } from "antd";
-import { Location, LocationDescriptorObject } from "history";
+import { Location } from "history";
 import _ from "lodash";
 import * as mobx from "mobx";
 import { makeObservable, observable } from "mobx";
@@ -86,7 +81,7 @@ export class PreviewCtx {
   private disposals: (() => void)[] = [];
 
   previewData: PreviewDataOutput | undefined = undefined;
-  private previousLocation: Location | undefined = undefined;
+  private previousLocation: Partial<Location> | undefined = undefined;
 
   get previewPath() {
     return this.previewData?.previewPath || "";
@@ -142,11 +137,14 @@ export class PreviewCtx {
   isLive = false;
   popup: Window | undefined = undefined;
 
-  constructor(public hostFrameCtx: HostFrameCtx, public studioCtx: StudioCtx) {
+  constructor(
+    public hostFrameCtx: HostFrameCtx,
+    public studioCtx: StudioCtx,
+  ) {
     makeObservable(this, {
       previewData: observable,
       isLive: observable,
-      popup: observable,
+      popup: observable.ref,
     });
     studioCtx.previewCtx = this;
 
@@ -157,9 +155,13 @@ export class PreviewCtx {
       if (!this.isLive && wasLive) {
         this.previousLocation = undefined;
       }
-      spawn(this.parseRoute());
+      if (!this.popup) {
+        this.parseRoute(location);
+      }
     };
-    const disposeHistoryListener = hostFrameCtx.history.listen(historyListener);
+    const disposeHistoryListener = hostFrameCtx.history.listen(({ location }) =>
+      historyListener(location),
+    );
     this.disposals.push(disposeHistoryListener);
 
     // Trigger initial history listener
@@ -169,43 +171,24 @@ export class PreviewCtx {
     // It updates the popup to reflect the current component and variant settings in the editor.
     this.disposals.push(
       mobx.reaction(
-        async () => {
-          if (!this.popup) {
-            return undefined;
-          }
-
-          const viewCtx = studioCtx.focusedViewCtx();
+        () => {
+          const viewCtx = this.popup && studioCtx.focusedViewCtx();
           if (!viewCtx) {
             return undefined;
           }
-
-          const pinManager = new FramePinManager(
-            viewCtx.site,
-            viewCtx.arenaFrame()
-          );
-
-          // For async reactions, make sure to reference all observables before the first await.
-
-          // We may have a popup, but it may not have fully loaded yet (i.e. popup URL is not live mode).
-          // Skip this reaction in this case.
-          const location = await this.getLocation();
-          if (!isLiveMode(location.pathname)) {
-            return undefined;
-          }
+          const pins = new FramePinManager(viewCtx.site, viewCtx.arenaFrame());
           return {
-            viewCtx,
-            activeVariants: pinManager.activeNonBaseVariants(),
+            component: viewCtx.component,
+            variants: pins.activeNonBaseVariants(),
           };
         },
-        (promise) =>
-          spawnWrapper(async () => {
-            const res = await promise;
-            if (res) {
-              const { viewCtx, activeVariants } = res;
-              spawn(this.pushComponent(viewCtx.component, activeVariants));
-            }
-          })()
-      )
+        (next) => {
+          // The popup may still be loading its initial preview route.
+          if (next && this.previewData) {
+            spawn(this.pushComponent(next.component, next.variants));
+          }
+        },
+      ),
     );
 
     const match = parseProjectLocation(this.studioCtx.appCtx.history.location);
@@ -259,70 +242,26 @@ export class PreviewCtx {
 
     history.push(
       this.previousLocation ||
-        fillRoute(APP_ROUTES.project, { projectId: this.studioCtx.siteInfo.id })
+        APP_ROUTES.project.fill({ projectId: this.studioCtx.siteInfo.id }),
     );
   }
 
-  async setPopup(popup: Window | undefined) {
-    this.popup = popup;
-    if (this.popup) {
-      await this.parseRoute();
-    }
-  }
-
-  async getLocation(): Promise<Location> {
-    if (this.popup) {
-      const promise = new Promise<Location>((resolve) => {
-        const listener = (event: MessageEvent) => {
-          if (
-            event.data.source === "plasmic-popup" &&
-            event.data.type === "location"
-          ) {
-            window.removeEventListener("message", listener);
-
-            const url = new URL(event.data.url);
-            resolve({
-              pathname: url.pathname,
-              search: url.search,
-              hash: url.hash,
-              state: undefined,
-            });
-          }
-        };
-        window.addEventListener("message", listener);
-      });
-
-      this.popup.postMessage(
-        {
-          source: "plasmic-studio",
-          type: "getLocation",
-        },
-        "*"
-      );
-
-      return promise;
-    } else {
-      return this.hostFrameCtx.history.location;
-    }
-  }
-
-  async parseRoute() {
-    const location = await this.getLocation();
+  parseRoute(location: Pick<Location, "pathname" | "search" | "hash">) {
     if (!isLiveMode(location.pathname)) {
       this.previewData = undefined;
       return;
     }
 
     let full = false;
-    let matchRoute = parseRoute(APP_ROUTES.projectPreview, location.pathname);
+    let matchRoute = APP_ROUTES.projectPreview.parse(location.pathname);
     if (!matchRoute) {
-      matchRoute = parseRoute(APP_ROUTES.projectFullPreview, location.pathname);
+      matchRoute = APP_ROUTES.projectFullPreview.parse(location.pathname);
       if (matchRoute) {
         full = true;
       }
     }
 
-    const previewPath = matchRoute?.params.previewPath || "";
+    const previewPath = joinDecodedSegments(matchRoute?.previewPath);
     const componentPath = getComponentByPath(this.studioCtx, previewPath);
 
     const pageQuery = queryStringToRecord(location.search);
@@ -363,7 +302,7 @@ export class PreviewCtx {
         this.studioCtx,
         componentPath.component,
         variants,
-        global
+        global,
       );
     }
 
@@ -423,7 +362,7 @@ export class PreviewCtx {
 
   /** Update the preview viewport. */
   async pushViewport(
-    previewData: Partial<Pick<PreviewInputData, "width" | "height">>
+    previewData: Partial<Pick<PreviewInputData, "width" | "height">>,
   ) {
     return this.pushRoute(previewData);
   }
@@ -434,7 +373,7 @@ export class PreviewCtx {
    * Used for automatic resizing operations.
    */
   async replaceViewport(
-    previewData: Partial<Pick<PreviewInputData, "width" | "height">>
+    previewData: Partial<Pick<PreviewInputData, "width" | "height">>,
   ) {
     return this.pushRoute(previewData, true);
   }
@@ -449,10 +388,10 @@ export class PreviewCtx {
       allVariants,
       branchName,
     }: Partial<PreviewInputData>,
-    replace = false
+    replace = false,
   ) {
-    if (!this.previewData) {
-      await this.parseRoute();
+    if (!this.previewData && !this.popup) {
+      this.parseRoute(this.hostFrameCtx.history.location);
     }
 
     const prev = ensure(this.previewData, "missing previous previewData");
@@ -470,8 +409,8 @@ export class PreviewCtx {
   }
 
   private async pushRouteToHistoryOrPopup(
-    location: LocationDescriptorObject,
-    replace = false
+    location: Partial<Location>,
+    replace = false,
   ): Promise<void> {
     if (this.popup) {
       this.popup.postMessage(
@@ -480,7 +419,7 @@ export class PreviewCtx {
           type: replace ? "replaceHistory" : "pushHistory",
           url: (location.pathname ?? "") + location.search + location.hash,
         },
-        "*"
+        "*",
       );
     } else {
       if (replace) {
@@ -496,7 +435,7 @@ export class PreviewCtx {
       this.studioCtx,
       this.component,
       this.variants,
-      this.global
+      this.global,
     );
   }
 }
@@ -505,11 +444,11 @@ function getAllVariants(
   studioCtx: StudioCtx,
   component: Component | undefined,
   variants: Record<string, string | string[]>,
-  global: Record<string, string | string[]>
+  global: Record<string, string | string[]>,
 ) {
   const componentVariants = component
     ? allComponentVariants(component).filter((v) =>
-        isVariantActive(v, variants)
+        isVariantActive(v, variants),
       )
     : [];
 
@@ -529,15 +468,15 @@ export function mkVariantsRecord(variants: VariantCombo) {
         toVarName(vg.param.variable.name),
         vars.length === 1
           ? toVarName(vars[0].name)
-          : vars.map((v) => toVarName(v.name))
+          : vars.map((v) => toVarName(v.name)),
       );
-    })
+    }),
   );
 }
 
 function isVariantActive(
   variant: Variant,
-  active: Record<string, string | string[]>
+  active: Record<string, string | string[]>,
 ): boolean {
   const key = toVarName(variant.parent?.param.variable.name || variant.name);
   return (
@@ -548,14 +487,16 @@ function isVariantActive(
 
 function mkPreviewPathname<PathParams extends {}>(
   route: Route<PathParams>,
-  params: PathParams
+  params: { [K in keyof PathParams]: string },
 ) {
-  // We do not use cli-routes U/R.fill because formatRoute (from
-  // react-router-named-routes) does not currently support parameters
-  // with asterisks.
-  let path = route.pattern.replace("*", "");
+  // We do not use Route.fill because the preview path's inner slashes must
+  // stay un-encoded, and path-to-regexp would percent-encode them.
+  let path = route.pattern;
   for (const [k, v] of Object.entries(params)) {
-    path = path.replace(`:${k}`, _.trim(hackyCast(v), "/"));
+    const value = _.trim(hackyCast(v), "/");
+    path = path
+      .replace(`{/*${k}}`, value ? `/${value}` : "")
+      .replace(`:${k}`, value);
   }
   return path;
 }
@@ -566,8 +507,8 @@ export function isLiveMode(pathname: string) {
 
 function mkPreviewRoute(
   projectId: ProjectId,
-  previewData: PreviewInputData
-): LocationDescriptorObject {
+  previewData: PreviewInputData,
+): Partial<Location> {
   const { full, componentPath, pageQuery } = previewData;
 
   const pathname = mkPreviewPathname(
@@ -578,11 +519,11 @@ function mkPreviewRoute(
         typeof componentPath === "string"
           ? componentPath
           : mkPreviewPath(componentPath.component, componentPath.pageParams),
-    }
+    },
   );
   const search = mkPreviewSearch(
     pageQuery,
-    typeof componentPath === "string" ? undefined : componentPath.component
+    typeof componentPath === "string" ? undefined : componentPath.component,
   );
   const hash = mkPreviewHash(previewData);
 
@@ -599,7 +540,7 @@ function mkPreviewRoute(
  */
 function mkPreviewPath(
   component: Component,
-  pageParams?: Record<string, string>
+  pageParams?: Record<string, string>,
 ) {
   let path = component.pageMeta?.path || component.uuid;
   if (component.pageMeta) {
@@ -614,10 +555,10 @@ function mkPreviewPath(
  */
 function mkPreviewSearch(
   pageQuery: Record<string, string> | undefined,
-  component: Component | undefined
+  component: Component | undefined,
 ) {
   const search = new URLSearchParams(
-    pageQuery || component?.pageMeta?.query || {}
+    pageQuery || component?.pageMeta?.query || {},
   ).toString();
   return search ? `?${search}` : "";
 }
@@ -640,10 +581,10 @@ function mkPreviewHash({
     hashParams.set("height", `${height}`);
   }
   const variants = mkVariantsRecord(
-    allVariants.filter((v) => !isGlobalVariant(v))
+    allVariants.filter((v) => !isGlobalVariant(v)),
   );
   const global = mkVariantsRecord(
-    allVariants.filter((v) => isGlobalVariant(v))
+    allVariants.filter((v) => isGlobalVariant(v)),
   );
   if (Object.keys(variants).length > 0) {
     hashParams.set("variants", JSON.stringify(variants));
@@ -661,18 +602,18 @@ function mkPreviewHash({
 
 export async function getUrlsForLiveMode(
   studioCtx: StudioCtx,
-  full: boolean
-): Promise<LocationDescriptorObject> {
+  full: boolean,
+): Promise<Partial<Location>> {
   const viewCtx = await studioCtx.getPreviewInitialViewCtx();
   const arenaFrame = viewCtx.arenaFrame();
   const component = viewCtx.component;
   const pinManager = new ClientPinManager(
     viewCtx.componentStackFrames()[0],
     viewCtx.globalFrame,
-    new Map()
+    new Map(),
   );
   const variants = allComponentNonStyleVariants(component).filter((v) =>
-    pinManager.isActive(v)
+    pinManager.isActive(v),
   );
   const global = allGlobalVariants(viewCtx.site, {
     includeDeps: "all",
@@ -700,14 +641,14 @@ function mkUrl(href: string) {
 
 export function getComponentByPath(
   studioCtx: StudioCtx,
-  componentPath: string
+  componentPath: string,
 ) {
   const matchComponents = studioCtx.site.components
     .filter(
       (c) =>
         c.uuid === componentPath ||
         (c.pageMeta &&
-          getMatchingPagePathParams(c.pageMeta.path, componentPath))
+          getMatchingPagePathParams(c.pageMeta.path, componentPath)),
     )
     // If we have two pages with paths like `/products/foo` and
     // `/products/[slug]`, we want to resolve to `/products/foo` to the first
@@ -719,13 +660,13 @@ export function getComponentByPath(
         ...Object.keys(
           (c.pageMeta &&
             getMatchingPagePathParams(c.pageMeta.path, componentPath)) ||
-            {}
+            {},
         ),
       ].length,
     }))
     .sort(
       ({ paramCount: paramCount1 }, { paramCount: paramCount2 }) =>
-        paramCount1 - paramCount2
+        paramCount1 - paramCount2,
     );
 
   if (matchComponents.length === 0) {
@@ -753,7 +694,7 @@ export function getComponentByPath(
   if (component?.pageMeta) {
     pageParams = getMatchingPagePathParams(
       component.pageMeta.path,
-      componentPath
+      componentPath,
     );
   }
   return {
@@ -772,7 +713,7 @@ function queryStringToRecord(query: string): Record<string, string> {
 }
 
 const PreviewCtxContext = React.createContext<PreviewCtx | undefined>(
-  undefined
+  undefined,
 );
 export const providesPreviewCtx = withProvider(PreviewCtxContext.Provider);
 export const usePreviewCtx = () =>

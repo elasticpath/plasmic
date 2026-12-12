@@ -1,17 +1,16 @@
+import { isReadonlyArray, tryArrayWithout } from "@/wab/shared/collections";
 import * as common from "@/wab/shared/common";
 import {
   assert,
-  check,
   clampedAt,
   ensure,
   ensureArray,
-  filterMapNils,
   insert,
   InvalidCodePathError,
+  isNonNil,
   maybe,
   only,
   remove,
-  removeWhere,
   replace,
   replaceAll,
   replaceMultiple,
@@ -88,10 +87,11 @@ import { notification } from "antd";
 import L from "lodash";
 
 type TplNodeOrSlot = TplNode | SlotSelection;
-export type TplQueryInput = TplQuery | TplNodeOrSlot | TplNodeOrSlot[];
+export type TplQueryInput =
+  TplQuery | TplNodeOrSlot | ReadonlyArray<TplNodeOrSlot>;
 
 type UpdateSlotArgSpec = {
-  newChildren: TplNode[];
+  newChildren: ReadonlyArray<TplNode>;
   updateArg: () => void;
 };
 
@@ -103,12 +103,13 @@ export class TplQuery {
   readonly nodes: (TplNode | SlotSelection)[];
 
   constructor(input: TplQueryInput) {
-    this.nodes = switchType(input)
-      .when(TplNode, (x) => [x])
-      .when(SlotSelection, (x) => [x])
-      .when(Array, (x: TplNodeOrSlot[]) => L.uniq(x))
-      .when(TplQuery, (x: TplQuery) => x.nodes)
-      .result();
+    this.nodes = isReadonlyArray<TplNodeOrSlot>(input)
+      ? L.uniq(input)
+      : switchType(input)
+          .when(TplNode, (x) => [x])
+          .when(SlotSelection, (x) => [x])
+          .when(TplQuery, (x: TplQuery) => x.nodes)
+          .result();
   }
 
   private getTplComponent() {
@@ -146,9 +147,9 @@ export class TplQuery {
    */
   private static _updateParentSlotContaining(
     child: TplNode,
-    newChildren: TplNode[],
+    newChildren: ReadonlyArray<TplNode>,
     mutate: (children: TplNode[]) => void,
-    opts: { deepRemove: boolean }
+    opts: { deepRemove: boolean },
   ) {
     return switchType(child.parent)
       .when(null, () => {
@@ -159,6 +160,9 @@ export class TplQuery {
           newChild.parent = null;
         }
         mutate(content);
+        if (!content.includes(child)) {
+          TplQuery._cleanup(child, { deep: opts.deepRemove });
+        }
         owningComponent.tplTree = only(content);
         trackComponentRoot(owningComponent);
       })
@@ -172,7 +176,7 @@ export class TplQuery {
           arg.param.variable.name,
           newChildren,
           mutate,
-          opts
+          opts,
         );
       })
       .result();
@@ -183,9 +187,9 @@ export class TplQuery {
    */
   private static _updateChildren(
     parent: TplNode | SlotSelection,
-    newChildren: TplNode[],
+    newChildren: ReadonlyArray<TplNode>,
     func: (children: TplNode[]) => void,
-    opts: { deepRemove: boolean }
+    opts: { deepRemove: boolean },
   ) {
     const updateSlot = (tpl, slotName) =>
       TplQuery._updateSlot(tpl, slotName, newChildren, func, opts);
@@ -193,19 +197,33 @@ export class TplQuery {
       .when(SlotSelection, (p) => {
         updateSlot(p.toTplSlotSelection().tpl, p.slotParam.variable.name);
       })
-      .when(TplTag, (p: /*TWZ*/ TplTag) => {
-        TplQuery._updateChildArray(p, p.children, newChildren, func, opts);
+      .when(TplTag, (p: TplTag) => {
+        TplQuery._updateChildArrayDynamic(
+          p,
+          () => p.children,
+          newChildren,
+          () => {
+            const children = [...p.children];
+            func(children);
+            p.children = children;
+          },
+          opts,
+        );
       })
       .when(TplComponent, (p) => {
         updateSlot(p, "children");
       })
       .when(TplSlot, (p) => {
-        TplQuery._updateChildArray(
+        TplQuery._updateChildArrayDynamic(
           p,
-          p.defaultContents,
+          () => p.defaultContents,
           newChildren,
-          func,
-          opts
+          () => {
+            const children = [...p.defaultContents];
+            func(children);
+            p.defaultContents = children;
+          },
+          opts,
         );
       })
 
@@ -219,9 +237,9 @@ export class TplQuery {
   private static _updateSlot(
     parent: TplComponent,
     slotName: string,
-    newChildren: TplNode[],
+    newChildren: ReadonlyArray<TplNode>,
     func: (children: TplNode[]) => void,
-    opts: { deepRemove: boolean }
+    opts: { deepRemove: boolean },
   ) {
     return $$$(parent).updateSlotArg(
       slotName,
@@ -234,25 +252,16 @@ export class TplQuery {
           tpl: isKnownRenderExpr(arg.expr) ? arg.expr.tpl.slice(0) : [],
         });
         const expr = ensureKnownRenderExpr(arg.expr);
-        return { newChildren, updateArg: () => func(expr.tpl) };
+        return {
+          newChildren,
+          updateArg: () => {
+            const tpl = [...expr.tpl];
+            func(tpl);
+            expr.tpl = tpl;
+          },
+        };
       },
-      opts
-    );
-  }
-
-  private static _updateChildArray(
-    parent: TplNode,
-    children: TplNode[],
-    newChildren: TplNode[],
-    func: (children: TplNode[]) => void,
-    opts: { deepRemove: boolean }
-  ) {
-    this._updateChildArrayDynamic(
-      parent,
-      () => children,
-      newChildren,
-      () => func(children),
-      opts
+      opts,
     );
   }
 
@@ -272,13 +281,13 @@ export class TplQuery {
    */
   private static _updateChildArrayDynamic(
     parent: TplNode,
-    getChildren: () => TplNode[],
-    newChildren: TplNode[],
+    getChildren: () => ReadonlyArray<TplNode>,
+    newChildren: ReadonlyArray<TplNode>,
     func: () => void,
     opts: {
       skipCycleCheck?: boolean;
       deepRemove: boolean;
-    }
+    },
   ) {
     const destOwningComponent = $$$(parent).tryGetOwningComponent();
     if (destOwningComponent && !opts.skipCycleCheck) {
@@ -295,7 +304,10 @@ export class TplQuery {
     const children = getChildren();
     const removedChildren = L.difference(origChildren, children);
     const actualNewChildren = L.difference(children, origChildren);
-    check(L.xor(actualNewChildren, newChildren).length === 0);
+    assert(
+      L.xor(actualNewChildren, newChildren).length === 0,
+      "Reordering children must preserve their membership",
+    );
 
     for (const child of removedChildren) {
       // Detach removed child from its current parent
@@ -321,7 +333,7 @@ export class TplQuery {
 
   private static checkComponentCycles(
     destOwningComponent: Component,
-    newChildren: TplNode[]
+    newChildren: ReadonlyArray<TplNode>,
   ) {
     if (detectComponentCycle(destOwningComponent, newChildren)) {
       throw new ComponentCycleUserError();
@@ -366,15 +378,19 @@ export class TplQuery {
     if (node.parent) {
       switchType(node.parent)
         .when(TplTag, (parent) => {
-          common.tryRemove(parent.children, node);
+          parent.children = tryArrayWithout(parent.children, node);
         })
         .when(TplSlot, (parent) => {
-          common.tryRemove(parent.defaultContents, node);
+          parent.defaultContents = tryArrayWithout(
+            parent.defaultContents,
+            node,
+          );
         })
         .when(TplComponent, (parent) => {
           const arg = $$$(parent).tryGetArgContainingTpl(node);
           if (arg && isKnownRenderExpr(arg.expr)) {
-            common.tryRemove(arg.expr.tpl, node);
+            const expr = arg.expr;
+            expr.tpl = tryArrayWithout(expr.tpl, node);
           }
         })
         .result();
@@ -390,7 +406,7 @@ export class TplQuery {
       const privateVariants = allStyleOrCodeComponentVariants(component).filter(
         (v) =>
           v.forTpl &&
-          $$$(v.forTpl).ancestors().toArrayOfTplNodes().includes(node)
+          $$$(v.forTpl).ancestors().toArrayOfTplNodes().includes(node),
       );
       if (privateVariants.length) {
         const tplMgr = new TplMgr({ site });
@@ -400,7 +416,7 @@ export class TplQuery {
 
     // Remove implicit states from this subtree
     flattenTpls(node).forEach((subNode) =>
-      removeImplicitStatesAfterRemovingTplNode(site, component, subNode)
+      removeImplicitStatesAfterRemovingTplNode(site, component, subNode),
     );
 
     // Remove all tplSlots in the subtree of node.
@@ -449,7 +465,7 @@ export class TplQuery {
                 tryRemove(contents, node);
               }
             },
-            { deepRemove: deep }
+            { deepRemove: deep },
           );
         })
         .result();
@@ -491,7 +507,7 @@ export class TplQuery {
         node,
         ungroupedItems,
         (contents) => replaceMultiple(contents, node, ungroupedItems),
-        { deepRemove: false }
+        { deepRemove: false },
       );
     }
   }
@@ -511,7 +527,7 @@ export class TplQuery {
           const index = L.indexOf(contents, node);
           return insert(contents, index + offset, toInsert);
         },
-        { deepRemove: false }
+        { deepRemove: false },
       );
     }
     return this;
@@ -543,7 +559,7 @@ export class TplQuery {
           insert(children, index, toInsert);
         }
       },
-      { deepRemove: false }
+      { deepRemove: false },
     );
     return this;
   }
@@ -566,10 +582,11 @@ export class TplQuery {
   }
 
   clear() {
-    common.check(
+    common.assert(
       this.nodes.every(
-        (node) => isKnownTplTag(node) || isKnownTplComponent(node)
-      )
+        (node) => isKnownTplTag(node) || isKnownTplComponent(node),
+      ),
+      "Expected a tag or component",
     );
     for (const node of [...this.nodes]) {
       for (const child of $$$(node).children().toArray()) {
@@ -606,10 +623,10 @@ export class TplQuery {
             (ss) =>
               maybe(
                 $$$(
-                  ensure(ss.tpl, () => `Expected a tpl-backed SlotSelection`)
+                  ensure(ss.tpl, () => `Expected a tpl-backed SlotSelection`),
                 ).getSlotArg(ss.slotParam.variable.name),
-                (arg) => ensureKnownRenderExpr(arg.expr).tpl
-              ) || []
+                (arg) => ensureKnownRenderExpr(arg.expr).tpl,
+              ) || [],
           )
           .when(TplNode, (n) => {
             if (childrenOnly) {
@@ -618,8 +635,8 @@ export class TplQuery {
               return tplChildren(n);
             }
           })
-          .result()
-      )
+          .result(),
+      ),
     );
   }
 
@@ -636,12 +653,12 @@ export class TplQuery {
             .when(TplTag, (n) => [n])
             .when(TplComponent, (n) => [n])
             .when(TplSlot, (n) =>
-              $$$(n.defaultContents).layoutContent().toArrayOfTplNodes()
+              $$$(n.defaultContents).layoutContent().toArrayOfTplNodes(),
             )
             .elseUnsafe(() => []);
           return result;
-        })
-      )
+        }),
+      ),
     );
   }
 
@@ -653,7 +670,7 @@ export class TplQuery {
    *
    */
   layoutParent(
-    opts: { includeSelf?: boolean; throughSlot?: boolean } = {}
+    opts: { includeSelf?: boolean; throughSlot?: boolean } = {},
   ): TplQuery {
     const self = this.one();
     if (opts.includeSelf) {
@@ -664,7 +681,7 @@ export class TplQuery {
     } else {
       assert(
         !(self instanceof SlotSelection),
-        () => "No parent exists for SlotSelection"
+        () => "No parent exists for SlotSelection",
       );
     }
 
@@ -714,12 +731,14 @@ export class TplQuery {
   }
 
   parent() {
-    return $$$(filterMapNils(this.nodes, (n) => ensureKnownTplNode(n).parent));
+    return $$$(
+      this.nodes.map((n) => ensureKnownTplNode(n).parent).filter(isNonNil),
+    );
   }
 
   parentOrSlotSelection() {
     return $$$(
-      filterMapNils(this.nodes, (n) => getParentTplOrSlotSelection(n))
+      this.nodes.map((n) => getParentTplOrSlotSelection(n)).filter(isNonNil),
     );
   }
 
@@ -758,7 +777,7 @@ export class TplQuery {
       (children) => {
         children.splice(0, children.length, ...newChildrenArr);
       },
-      { deepRemove: true }
+      { deepRemove: true },
     );
   }
 
@@ -769,19 +788,19 @@ export class TplQuery {
       node,
       [replacement],
       (children) => replace(children, node, replacement),
-      { deepRemove: true }
+      { deepRemove: true },
     );
     return this;
   }
 
-  replaceWithMultiple(replacements: TplNode[]) {
+  replaceWithMultiple(replacements: ReadonlyArray<TplNode>) {
     assert(this.nodes.length <= 1, () => "only works for single selected node");
     const node = ensureKnownTplNode(only(this.nodes));
     TplQuery._updateParentSlotContaining(
       node,
       replacements,
-      (children) => replaceMultiple(children, node, replacements),
-      { deepRemove: true }
+      (children) => replaceMultiple(children, node, [...replacements]),
+      { deepRemove: true },
     );
     return this;
   }
@@ -789,18 +808,21 @@ export class TplQuery {
   _wrap(
     wrapper: TplTag | TplComponent | SlotSelection,
     wrappeds: TplNode[],
-    replaceOne: boolean
+    replaceOne: boolean,
   ) {
     const tplWrapper =
       wrapper instanceof SlotSelection
         ? ensure(
             wrapper.toTplSlotSelection().tpl,
-            () => `Expected tpl-backed SlotSelection`
+            () => `Expected tpl-backed SlotSelection`,
           )
         : wrapper;
-    common.check(this.nodes.length === 1);
-    common.check(wrappeds.length > 0);
-    common.check($$$(tplWrapper).children().isEmpty());
+    common.assert(this.nodes.length === 1, "Expected one wrapper");
+    common.assert(wrappeds.length > 0, "Expected a node to wrap");
+    common.assert(
+      $$$(tplWrapper).children().isEmpty(),
+      "Expected an empty wrapper",
+    );
     $$$(tplWrapper).tryRemove({ deep: true });
     const wrapped = wrappeds[0];
 
@@ -812,7 +834,7 @@ export class TplQuery {
         replaceOne
           ? replace(contents, wrapped, tplWrapper)
           : replaceAll(contents, [tplWrapper]),
-      { deepRemove: false }
+      { deepRemove: false },
     );
     TplQuery._updateChildren(
       wrapper,
@@ -820,7 +842,7 @@ export class TplQuery {
       (children) => {
         replaceAll(children, wrappeds);
       },
-      { deepRemove: true }
+      { deepRemove: true },
     );
     return this;
   }
@@ -853,7 +875,7 @@ export class TplQuery {
   /** Return strict ancestors bottom-up. Does not include current node. */
   parents(): TplQuery {
     return $$$(
-      this.toArrayOfTplNodes().flatMap((tpl) => ancestorsUp(tpl, true))
+      this.toArrayOfTplNodes().flatMap((tpl) => ancestorsUp(tpl, true)),
     );
   }
 
@@ -862,15 +884,15 @@ export class TplQuery {
    */
   ancestorsWithSlotSelections(): TplQuery {
     return $$$(
-      this.toArray().flatMap((node) => ancestorsUpWithSlotSelections(node))
+      this.toArray().flatMap((node) => ancestorsUpWithSlotSelections(node)),
     );
   }
 
   parentsWithSlotSelections(): TplQuery {
     return $$$(
       this.toArray().flatMap((node) =>
-        ancestorsUpWithSlotSelections(node).slice(1)
-      )
+        ancestorsUpWithSlotSelections(node).slice(1),
+      ),
     );
   }
 
@@ -887,9 +909,9 @@ export class TplQuery {
           .map((x) =>
             x instanceof SlotSelection
               ? summarizeSlotParam(x.slotParam)
-              : summarizeTpl(x)
+              : summarizeTpl(x),
           )
-          .join(", ")}`
+          .join(", ")}`,
     );
   }
 
@@ -902,7 +924,7 @@ export class TplQuery {
   closest(x: /*TWZ*/ TplQuery) {
     const needle = $$$(x).get(0);
     return $$$(
-      [...this.add(this.parents()).toArray()].filter((n) => n === needle)
+      [...this.add(this.parents()).toArray()].filter((n) => n === needle),
     );
   }
 
@@ -928,9 +950,9 @@ export class TplQuery {
   }
 
   getSlotArgForParam(param: Param) {
-    check(this.isSlotParam(param));
+    assert(this.isSlotParam(param), "Expected a slot parameter");
     return getSlotArgs(this.getTplComponent()).find(
-      (arg) => arg.param === param
+      (arg) => arg.param === param,
     );
   }
 
@@ -939,12 +961,15 @@ export class TplQuery {
     return vs ? vs.args : [];
   }
 
-  getBaseArgs() {
-    const vs = ensure(
+  private getBaseComponentVariantSetting() {
+    return ensure(
       tryGetBaseVariantSetting(this.getTplComponent()),
-      () => `Expected base variant settings to exist`
+      () => `Expected base variant settings to exist`,
     );
-    return vs.args;
+  }
+
+  getBaseArgs() {
+    return this.getBaseComponentVariantSetting().args;
   }
 
   readBaseAttrs() {
@@ -955,20 +980,19 @@ export class TplQuery {
   getBaseAttrs() {
     const vs = ensure(
       tryGetBaseVariantSetting(this.getTplTag()),
-      () => `Expected base variant settings to exist`
+      () => `Expected base variant settings to exist`,
     );
     return vs.attrs;
   }
 
   getAllAttrs() {
     return L.flatten(
-      this.getTplTag().vsettings.map((vs) => Object.entries(vs.attrs))
+      this.getTplTag().vsettings.map((vs) => Object.entries(vs.attrs)),
     );
   }
 
   delSlotArg(argName) {
-    check(this.isSlot(argName));
-    return check(this.tryDelSlotArg(argName));
+    return this.tryDelSlotArg(argName);
   }
 
   setSlotArg(argName, expr: Expr) {
@@ -978,9 +1002,9 @@ export class TplQuery {
   setSlotArgForParam(
     param: Param,
     expr: Expr,
-    opts?: { skipCycleCheck?: boolean }
+    opts?: { skipCycleCheck?: boolean },
   ) {
-    check(this.isSlotParam(param));
+    assert(this.isSlotParam(param), "Expected a slot parameter");
     return this.updateSlotArgForParam(
       param,
       (arg) => {
@@ -995,14 +1019,19 @@ export class TplQuery {
         // Any existing content of the arg should be deeply removed
         deepRemove: true,
         skipCycleCheck: opts?.skipCycleCheck,
-      }
+      },
     );
+  }
+
+  private appendBaseArg(arg: Arg) {
+    const vs = this.getBaseComponentVariantSetting();
+    vs.args = [...vs.args, arg];
   }
 
   updateSlotArg(
     argName: string,
     func: (arg: Arg) => UpdateSlotArgSpec,
-    opts: { deepRemove: boolean }
+    opts: { deepRemove: boolean },
   ) {
     return this.updateSlotArgForParam(this.param(argName), func, opts);
   }
@@ -1010,9 +1039,9 @@ export class TplQuery {
   updateSlotArgForParam(
     param: Param,
     func: (arg: Arg) => UpdateSlotArgSpec,
-    opts: { deepRemove: boolean; skipCycleCheck?: boolean }
+    opts: { deepRemove: boolean; skipCycleCheck?: boolean },
   ) {
-    check(this.isSlotParam(param));
+    assert(this.isSlotParam(param), "Expected a slot parameter");
     const maybeArg = this.getSlotArgForParam(param);
     const arg =
       maybeArg != null ? maybeArg : new Arg({ param, expr: null as any });
@@ -1024,28 +1053,27 @@ export class TplQuery {
       () => {
         spec.updateArg();
         if (!maybeArg) {
-          this.getBaseArgs().push(arg);
+          this.appendBaseArg(arg);
         }
       },
-      opts
+      opts,
     );
     return this;
   }
 
   tryDelSlotArg(argName) {
-    check(this.isSlot(argName));
-    return removeWhere(
-      this.getBaseArgs(),
-      (arg) => arg.param.variable.name === argName
-    );
+    assert(this.isSlot(argName), "Expected a slot");
+    const vs = this.getBaseComponentVariantSetting();
+    vs.args = vs.args.filter((arg) => arg.param.variable.name !== argName);
+    return vs.args;
   }
 
   param(paramName) {
     return ensure(
       this.getTplComponent().component.params.find(
-        (p) => p.variable.name === paramName
+        (p) => p.variable.name === paramName,
       ),
-      () => `Expected param ${paramName} to exist`
+      () => `Expected param ${paramName} to exist`,
     );
   }
 
@@ -1054,7 +1082,7 @@ export class TplQuery {
       new SlotSelection({
         tpl: this.getTplComponent(),
         slotParam: this.param(slotName),
-      })
+      }),
     );
   }
 
@@ -1092,7 +1120,7 @@ export class TplQuery {
     return $$$(
       clamp
         ? clampedAt(siblings, index + offset)
-        : siblings[index + offset] || []
+        : siblings[index + offset] || [],
     );
   }
 
