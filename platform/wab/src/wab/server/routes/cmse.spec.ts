@@ -1,12 +1,16 @@
-/** @jest-environment node */
+/** @vitest-environment node */
+
+import { SharedApiTester } from "@/wab/server/__testonly__/api-tester";
+import {
+  createBackend,
+  createDatabase,
+} from "@/wab/server/__testonly__/backend-util";
 import { seedTestUserAndProjects } from "@/wab/server/db/DbInit";
 import { DbMgr, normalActor } from "@/wab/server/db/DbMgr";
 import { CmsRow, CmsTable, User } from "@/wab/server/entities/Entities";
-import { SharedApiTester } from "@/wab/server/test/api-tester";
-import { createBackend, createDatabase } from "@/wab/server/test/backend-util";
 import { UniqueViolationError } from "@/wab/shared/ApiErrors/cms-errors";
 import { BadRequestError } from "@/wab/shared/ApiErrors/errors";
-import { CmsMetaType, CmsRowId } from "@/wab/shared/ApiSchema";
+import { CmsMetaType, CmsRowId, CmsTableSchema } from "@/wab/shared/ApiSchema";
 
 const ROWS = 10;
 
@@ -17,6 +21,7 @@ describe("CMS tests", () => {
 
   let user: User;
   let table: CmsTable;
+  let legacyTable: CmsTable;
   let published: CmsRow[];
   let published0Duplicate: CmsRow;
   let draft: CmsRow;
@@ -25,7 +30,7 @@ describe("CMS tests", () => {
   /** Test checkUniqueFields and updateCmsRow (publish) have the same behavior. */
   async function testCheckAndPublish(
     rowId: CmsRowId,
-    data: { numField: number | null; textField: string | null }
+    data: { numField: number | null; textField: string | null },
   ) {
     const uniqueFieldChecks = await api.checkUniqueFields(table.id, {
       rowId,
@@ -65,7 +70,7 @@ describe("CMS tests", () => {
         {
           email: "user@example.com",
         },
-        0
+        0,
       );
       user = userAndProjects.user;
 
@@ -112,11 +117,24 @@ describe("CMS tests", () => {
           ],
         },
       });
+      legacyTable = await db.createCmsTable({
+        databaseId: database.id,
+        name: "Legacy",
+        identifier: "legacy",
+        schema: {
+          fields: [
+            { identifier: "title", type: CmsMetaType.TEXT },
+            { ...table.schema.fields[0], defaultValueByLocale: { "": 42 } },
+            { identifier: "author", type: CmsMetaType.REF },
+            { identifier: "category", type: CmsMetaType.ENUM },
+          ],
+        } as CmsTableSchema,
+      });
       published = await db.createCmsRows(
         table.id,
-        new Array(ROWS)
-          .fill(0)
-          .map((_, i) => ({ data: { "": { numField: i, textField: `${i}` } } }))
+        new Array(ROWS).fill(0).map((_, i) => ({
+          data: { "": { numField: i, textField: `${i}` } },
+        })),
       );
       published0Duplicate = await db.createCmsRow(table.id, {
         data: { "": { numField: 0, textField: "0" } },
@@ -154,12 +172,54 @@ describe("CMS tests", () => {
     await cleanup();
   });
 
+  it("creates a draft and resaves a stored model with incomplete field metadata", async () => {
+    const row = await api.createCmsRow(legacyTable.id, {
+      data: null,
+      draftData: null,
+    });
+    expect(row.draftData).toEqual({ "": { numField: 42 } });
+
+    const database = await api.getCmsDatabase(legacyTable.databaseId);
+    const { schema } = database.tables.find((t) => t.id === legacyTable.id)!;
+    expect(schema.fields[0].defaultValueByLocale).toEqual({});
+    expect(schema.fields[1].defaultValueByLocale).toEqual({ "": 42 });
+    expect(
+      (await api.updateCmsTable(legacyTable.id, { schema })).schema,
+    ).toEqual(schema);
+  });
+
+  it("responds with 400 if a table schema field lacks defaultValueByLocale", async () => {
+    const schema = {
+      fields: [{ identifier: "title", type: CmsMetaType.TEXT }],
+    } as CmsTableSchema;
+    await expect(
+      api.createCmsTable(table.databaseId, {
+        name: "invalid",
+        identifier: "invalid",
+        schema,
+      }),
+    ).rejects.toThrow(BadRequestError);
+    await expect(api.updateCmsTable(table.id, { schema })).rejects.toThrow(
+      BadRequestError,
+    );
+  });
+
+  it("deletes a table", async () => {
+    const created = await api.createCmsTable(table.databaseId, {
+      name: "to delete",
+      identifier: "toDelete",
+    });
+    expect(await api.deleteCmsTable(created.id)).toEqual({});
+    const db = await api.getCmsDatabase(table.databaseId);
+    expect(db.tables.map((t) => t.id)).not.toContain(created.id);
+  });
+
   it("responds with 400 if missing unique fields", async () => {
     await expect(
       api.checkUniqueFields(table.id, {
         rowId: check.id,
         uniqueFieldsData: {},
-      })
+      }),
     ).rejects.toThrow(BadRequestError);
   });
 
@@ -171,7 +231,7 @@ describe("CMS tests", () => {
           numField: null,
           textField: undefined,
         },
-      })
+      }),
     ).rejects.toThrow(BadRequestError);
   });
 
@@ -180,7 +240,7 @@ describe("CMS tests", () => {
       await api.checkUniqueFields(table.id, {
         rowId: check.id,
         uniqueFieldsData: { numField: ROWS * 2 },
-      })
+      }),
     ).toEqual([
       {
         fieldIdentifier: "numField",
@@ -192,7 +252,7 @@ describe("CMS tests", () => {
       await api.checkUniqueFields(table.id, {
         rowId: check.id,
         uniqueFieldsData: { textField: "unique" },
-      })
+      }),
     ).toEqual([
       {
         fieldIdentifier: "textField",
@@ -204,7 +264,7 @@ describe("CMS tests", () => {
       await testCheckAndPublish(check.id, {
         numField: ROWS * 2,
         textField: "unique",
-      })
+      }),
     ).toEqual([
       {
         fieldIdentifier: "numField",
@@ -224,7 +284,7 @@ describe("CMS tests", () => {
       await testCheckAndPublish(check.id, {
         numField: null,
         textField: "unique1",
-      })
+      }),
     ).toEqual([
       {
         fieldIdentifier: "numField",
@@ -241,7 +301,7 @@ describe("CMS tests", () => {
       await testCheckAndPublish(draft.id, {
         numField: null,
         textField: "unique2",
-      })
+      }),
     ).toEqual([
       {
         fieldIdentifier: "numField",
@@ -341,7 +401,7 @@ describe("CMS tests", () => {
     console.log(
       `Average response time with ${ROWS} rows: ${
         (end - start) / requestCount
-      }ms`
+      }ms`,
     );
   });
 });

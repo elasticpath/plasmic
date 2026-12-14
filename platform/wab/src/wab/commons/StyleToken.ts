@@ -8,10 +8,10 @@ import { toVarName } from "@/wab/shared/codegen/util";
 import { isReadonlyArray } from "@/wab/shared/collections";
 import {
   ensure,
+  isNonNil,
   mkShortId,
   tuple,
   unexpected,
-  withoutNils,
 } from "@/wab/shared/common";
 import { DependencyWalkScope } from "@/wab/shared/core/project-deps";
 import { siteFinalStyleTokensOfType } from "@/wab/shared/core/site-style-tokens";
@@ -26,7 +26,6 @@ import {
   NUMBER_LENGTH_PERCENTAGE_UNITS,
   NUMBER_UNITS,
 } from "@/wab/shared/css/types";
-import { DEVFLAGS } from "@/wab/shared/devflags";
 import {
   Mixin,
   Site,
@@ -38,12 +37,13 @@ import {
   canOverrideImportedTokens,
   canOverrideRegisteredTokens,
 } from "@/wab/shared/ui-config-utils";
+import { tokenTypes as cssTokens, tokenize } from "css-tree";
 import CSSEscape from "css.escape";
 import L from "lodash";
-import type { Opaque, SetOptional } from "type-fest";
+import type { SetOptional, Tagged } from "type-fest";
 
 /** A string that can be used as a CSS value. Could be a value or a reference to a token. */
-export type StyleTokenValue = Opaque<string, "StyleTokenValue">;
+export type StyleTokenValue = Tagged<string, "StyleTokenValue">;
 
 /**
  * Resolved CSS value and token.
@@ -94,12 +94,11 @@ export function mkStyleToken({
 export function isStyleTokenEditable(
   token: FinalToken<StyleToken>,
   vsh: VariantedStylesHelper | undefined,
-  uiConfig: UiConfig
+  uiConfig: UiConfig,
 ): token is MutableToken<StyleToken> | OverrideableToken<StyleToken> {
-  const canOverride =
-    (token.isRegistered
-      ? canOverrideRegisteredTokens(uiConfig)
-      : canOverrideImportedTokens(uiConfig)) && DEVFLAGS.importedTokenOverrides;
+  const canOverride = token.isRegistered
+    ? canOverrideRegisteredTokens(uiConfig)
+    : canOverrideImportedTokens(uiConfig);
   return (
     (token instanceof MutableToken ||
       (token instanceof OverrideableToken && canOverride)) &&
@@ -191,10 +190,64 @@ export const getTokenVarName = (token: StyleToken) => `--token-${token.uuid}`;
 export const mkTokenRef = (token: StyleToken) =>
   `var(${getTokenVarName(token)})`;
 
-export const isTokenRef = (ref: string) => ref.startsWith("var(--token-");
+export const isTokenRef = (ref: string) =>
+  ref.startsWith("var(--token-") || tokenRefSpans(ref)[0]?.start === 0;
 
-const RE_TOKENREF = /var\(--token-([^)]+)\)/;
-const RE_TOKENREF_ALL = new RegExp(RE_TOKENREF, "g");
+interface TokenRefSpan {
+  id: string;
+  start: number;
+  nameEnd: number;
+  end: number;
+}
+
+const simpleTokenRef = /^var\(--token-([\w-]+)\)$/;
+
+function tokenRefSpans(value: string): TokenRefSpan[] {
+  if (!value.includes("--token-")) {
+    return [];
+  }
+  const simple = simpleTokenRef.exec(value);
+  if (simple) {
+    return [
+      { id: simple[1], start: 0, nameEnd: value.length - 1, end: value.length },
+    ];
+  }
+
+  const refs: TokenRefSpan[] = [];
+  const stack: (TokenRefSpan | undefined)[] = [];
+  let varStart: number | undefined;
+  tokenize(value, (type, start, end) => {
+    if (type === cssTokens.WhiteSpace || type === cssTokens.Comment) {
+      return;
+    }
+    if (type === cssTokens.Ident && varStart !== undefined) {
+      const name = value.slice(start, end);
+      if (name.startsWith("--token-")) {
+        const ref = {
+          id: name.slice("--token-".length),
+          start: varStart,
+          nameEnd: end,
+          end: 0,
+        };
+        refs.push(ref);
+        stack[stack.length - 1] = ref;
+      }
+    }
+    varStart = undefined;
+    if (type === cssTokens.Function || type === cssTokens.LeftParenthesis) {
+      stack.push(undefined);
+      if (value.slice(start, end).toLowerCase() === "var(") {
+        varStart = start;
+      }
+    } else if (type === cssTokens.RightParenthesis) {
+      const ref = stack.pop();
+      if (ref) {
+        ref.end = end;
+      }
+    }
+  });
+  return refs.filter((ref) => ref.end);
+}
 
 /**
  * Returns the referenced token (shallow parse).
@@ -208,13 +261,12 @@ export const tryParseTokenRef = (
     | ReadonlyArray<FinalToken<StyleToken>>
     | (() => ReadonlyArray<FinalToken<StyleToken>>)
     | Readonly<Record<string, FinalToken<StyleToken>>>
-    | ReadonlyMap<string, FinalToken<StyleToken>>
+    | ReadonlyMap<string, FinalToken<StyleToken>>,
 ): FinalToken<StyleToken> | undefined => {
-  const m = ref.match(RE_TOKENREF);
-  if (!m) {
+  const tokenId = tokenRefSpans(ref)[0]?.id;
+  if (!tokenId) {
     return undefined;
   }
-  const tokenId = m[1];
   if (L.isArray(tokensProvider) || L.isFunction(tokensProvider)) {
     const tokens = L.isArray(tokensProvider)
       ? tokensProvider
@@ -223,7 +275,9 @@ export const tryParseTokenRef = (
   } else if (tokensProvider instanceof Map) {
     return tokensProvider.get(tokenId);
   } else {
-    return tokensProvider[tokenId];
+    return Object.hasOwn(tokensProvider, tokenId)
+      ? tokensProvider[tokenId]
+      : undefined;
   }
 };
 
@@ -239,21 +293,17 @@ export const parseTokenRef = (
     | ReadonlyArray<FinalToken<StyleToken>>
     | (() => ReadonlyArray<FinalToken<StyleToken>>)
     | Readonly<Record<string, FinalToken<StyleToken>>>
-    | ReadonlyMap<string, FinalToken<StyleToken>>
+    | ReadonlyMap<string, FinalToken<StyleToken>>,
 ) => {
   return ensure(
     tryParseTokenRef(ref, tokensProvider),
-    `Expected to be a token ref`
+    `Expected to be a token ref`,
   );
 };
 
 export const hasTokenRefs = (str: string) => {
-  return !!str.match(RE_TOKENREF_ALL);
+  return tokenRefSpans(str).length > 0;
 };
-
-export function hasTokenRef(str: string, token: StyleToken) {
-  return str.includes(mkTokenRef(token));
-}
 
 export const resolveAllTokenRefs = (
   str: string,
@@ -261,7 +311,7 @@ export const resolveAllTokenRefs = (
     | ReadonlyArray<FinalToken<StyleToken>>
     | ReadonlyMap<string, FinalToken<StyleToken>>,
   valMissingToken?: string,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ) => {
   const finder = isReadonlyArray(tokens)
     ? (tokenId: string) => tokens.find((t) => t.uuid === tokenId)
@@ -278,39 +328,48 @@ export const resolveAllTokenRefs = (
 
 export const replaceAllTokenRefs = (
   str: string,
-  getVal: (tokenId: string) => string | undefined
+  getVal: (tokenId: string) => string | undefined,
 ) => {
-  return str.replace(RE_TOKENREF_ALL, (sub, tokenId) => {
-    const replace = getVal(tokenId);
-    return replace === undefined ? sub : replace;
-  });
+  let result = "";
+  let cursor = 0;
+  for (const ref of tokenRefSpans(str)) {
+    if (ref.start < cursor) {
+      continue;
+    }
+    const replacement = getVal(ref.id);
+    if (replacement === undefined) {
+      continue;
+    }
+    result += str.slice(cursor, ref.start);
+    if (ref.nameEnd < ref.end - 1 && simpleTokenRef.test(replacement)) {
+      // Retarget the reference and keep its original fallback.
+      result += replacement.slice(0, -1);
+      cursor = ref.nameEnd;
+    } else {
+      result += replacement;
+      cursor = ref.end;
+    }
+  }
+  return result + str.slice(cursor);
 };
 
 export function tryParseAllTokenRefs(
   str: string,
-  tokens: StyleToken[] | Record<string, StyleToken>
+  tokens: StyleToken[] | Record<string, StyleToken>,
 ) {
-  return withoutNils(
-    [...str.matchAll(RE_TOKENREF_ALL)].map((m) => {
+  return extractAllReferencedTokenIds(str)
+    .map((id) => {
       if (L.isArray(tokens)) {
-        return tokens.find((t) => t.uuid === m[1]);
+        return tokens.find((t) => t.uuid === id);
       } else {
-        return tokens[m[1]];
+        return Object.hasOwn(tokens, id) ? tokens[id] : undefined;
       }
     })
-  );
+    .filter(isNonNil);
 }
 
-export const extractAllReferencedTokens = (
-  str: string,
-  tokens: StyleToken[]
-) => {
-  const tokenIds = extractAllReferencedTokenIds(str);
-  return withoutNils(tokenIds.map((m) => tokens.find((t) => t.uuid === m)));
-};
-
 export function extractAllReferencedTokenIds(str: string) {
-  return [...str.matchAll(RE_TOKENREF_ALL)].map((r) => r[1]);
+  return tokenRefSpans(str).map((ref) => ref.id);
 }
 
 export const getExternalMixinPropVarName = (mixin: Mixin, p: string) =>
@@ -321,7 +380,7 @@ export const getMixinPropVarName = (
   mixin: Mixin,
   p: string,
   tryIndirect: boolean,
-  infix?: string
+  infix?: string,
 ) =>
   `--mixin-${tryIndirect && mixin.forTheme ? "default" : mixin.uuid}${
     infix ? `-${infix}` : ""
@@ -331,14 +390,14 @@ export const mkMixinPropRef = (
   mixin: Mixin,
   p: string,
   tryIndirect: boolean,
-  infix?: string
+  infix?: string,
 ) => `var(${getMixinPropVarName(mixin, p, tryIndirect, infix)})`;
 
 export const isMixinPropRef = (ref: string) => ref.startsWith("var(--mixin-");
 
 export const tryParseMixinPropRef = (
   ref: string,
-  mixins: Mixin[] | Map<string, Mixin>
+  mixins: Mixin[] | Map<string, Mixin>,
 ) => {
   const m = ref.match(/var\(--mixin-(.+)_(.*)\)$/);
   if (!m) {
@@ -363,7 +422,7 @@ export function resolveToken(
     | ReadonlyArray<FinalToken<StyleToken>>
     | ReadonlyMap<string, FinalToken<StyleToken>>,
   token: FinalToken<StyleToken>,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): ResolvedToken {
   const seenTokens = new Set<StyleToken>();
   vsh = vsh ?? new VariantedStylesHelper();
@@ -389,7 +448,7 @@ export function resolveTokenRef(
     | ReadonlyArray<FinalToken<StyleToken>>
     | ReadonlyMap<string, FinalToken<StyleToken>>,
   value: StyleTokenValue,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): SetOptional<ResolvedToken, "token"> {
   if (isTokenRef(value)) {
     return resolveToken(tokens, parseTokenRef(value, tokens), vsh);
@@ -403,7 +462,7 @@ export function derefTokenRefs(
     | ReadonlyArray<FinalToken<StyleToken>>
     | ReadonlyMap<string, FinalToken<StyleToken>>,
   value: string,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): StyleTokenValue {
   return resolveTokenRef(tokens, value as StyleTokenValue, vsh).value;
 }
@@ -413,7 +472,7 @@ export function derefToken(
     | ReadonlyArray<FinalToken<StyleToken>>
     | ReadonlyMap<string, FinalToken<StyleToken>>,
   token: FinalToken<StyleToken>,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): StyleTokenValue {
   return resolveToken(tokens, token, vsh).value;
 }
@@ -439,7 +498,7 @@ export function maybeDerefToken(
     | ReadonlyArray<FinalToken<StyleToken>>
     | ReadonlyMap<string, FinalToken<StyleToken>>,
   token: FinalToken<StyleToken>,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): StyleTokenValue {
   // If its a token ref and the ref is present in the current project, then don't de-ref it, because the ref in value is known
   if (tryParseTokenRef(token.value, currentTokens)) {
@@ -455,7 +514,7 @@ export function lazyDerefTokenRefs(
   site: Site,
   tokenType: StyleTokenType,
   opts: { includeDeps?: DependencyWalkScope } = {},
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): StyleTokenValue {
   if (!isTokenRef(value)) {
     return value as StyleTokenValue;
@@ -468,24 +527,24 @@ export function lazyDerefTokenRefsWithDeps(
   value: string,
   site: Site,
   tokenType: StyleTokenType,
-  vsh?: VariantedStylesHelper
+  vsh?: VariantedStylesHelper,
 ): StyleTokenValue {
   return lazyDerefTokenRefs(
     value,
     site,
     tokenType,
     { includeDeps: "all" },
-    vsh
+    vsh,
   );
 }
 
 export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
   const normalize = toVarName;
   const tokenByNormalizedName = new Map(
-    site.styleTokens.map((token) => [normalize(token.name), token])
+    site.styleTokens.map((token) => [normalize(token.name), token]),
   );
   const mixinByNormalizedName = new Map(
-    site.mixins.map((mixin) => [normalize(mixin.name), mixin])
+    site.mixins.map((mixin) => [normalize(mixin.name), mixin]),
   );
   const tplMgr = new TplMgr({ site });
 
@@ -495,7 +554,7 @@ export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
     }
     if (typeof token.value !== "string") {
       throw new Error(
-        `Token ${token.name} has unexpected value ${token.value}`
+        `Token ${token.name} has unexpected value ${token.value}`,
       );
     }
     const normalizedName = normalize(token.name);
@@ -504,7 +563,7 @@ export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
         parseCss(token.value, { startRule: "boxShadows" });
       } catch {
         throw new BadRequestError(
-          `Couldn't parse BoxShadow value: ${token.value}`
+          `Couldn't parse BoxShadow value: ${token.value}`,
         );
       }
 
@@ -524,7 +583,7 @@ export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
       } else {
         if (!tokenTypes.includes(token.type)) {
           throw new Error(
-            `Token ${token.name} has unexpected type ${token.type}`
+            `Token ${token.name} has unexpected type ${token.type}`,
           );
         }
         const newToken = tplMgr.addStyleToken({
@@ -548,7 +607,7 @@ export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
     if (token.type === "BoxShadow") {
       const mixin = ensure(
         mixinByNormalizedName.get(normalizedName),
-        `${MIXIN_CAP} should exist`
+        `${MIXIN_CAP} should exist`,
       );
 
       const exp = new RuleSetHelpers(mixin.rs, "div");
@@ -568,7 +627,7 @@ export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
     } else {
       const m = ensure(
         token.value.match(varRegex),
-        "Style token should be a reference (i.e be in `var(name)` format"
+        "Style token should be a reference (i.e be in `var(name)` format",
       );
       const referencedTokenName = normalize(m[1]);
       const referencedToken = tokenByNormalizedName.get(referencedTokenName);
@@ -577,16 +636,9 @@ export function addOrUpsertTokens(site: Site, tokens: UpsertTokenReq[]) {
       }
       const tokenToFix = ensure(
         tokenByNormalizedName.get(normalizedName),
-        "Style Token should exist"
+        "Style Token should exist",
       );
       tokenToFix.value = mkTokenRef(referencedToken);
     }
   });
-}
-
-export function findTokenByNameOrUuid(searchStr: string, opts: { site: Site }) {
-  return opts.site.styleTokens.find(
-    (token) =>
-      toVarName(token.name) === toVarName(searchStr) || token.uuid === searchStr
-  );
 }

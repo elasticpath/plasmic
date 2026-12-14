@@ -1,4 +1,80 @@
-import { FrameLocator, Page, expect } from "@playwright/test";
+import { Frame, FrameLocator, Locator, Page, expect } from "@playwright/test";
+import { E2E_DEVFLAGS_COOKIE_NAME } from "../../src/wab/shared/e2e";
+
+// In design mode Studio receives clicks on the overlay and selects the element
+// underneath, even when the element is disabled.
+export async function clickInCanvas(
+  target: Locator,
+  options?: Parameters<Locator["click"]>[0],
+) {
+  const timeout = await waitForCanvasTarget(target, options?.timeout);
+  await target.click({ force: true, ...options, timeout });
+}
+
+export function rightclickInCanvas(target: Locator) {
+  return clickInCanvas(target, { button: "right" });
+}
+
+export async function dblclickInCanvas(
+  target: Locator,
+  options?: Parameters<Locator["dblclick"]>[0],
+) {
+  const timeout = await waitForCanvasTarget(target, options?.timeout);
+  await target.dblclick({ force: true, ...options, timeout });
+}
+
+async function waitForCanvasTarget(target: Locator, timeout = 10_000) {
+  const deadline = Date.now() + timeout;
+  function remaining() {
+    if (timeout === 0) {
+      return 0;
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      throw new Error(
+        `Timed out waiting for ${target} to stabilize within ${timeout}ms`,
+      );
+    }
+    return left;
+  }
+
+  const inCanvas = await target.evaluate(
+    (el) =>
+      el.ownerDocument.defaultView?.frameElement?.matches(
+        ".canvas-editor__viewport",
+      ),
+    undefined,
+    { timeout },
+  );
+  if (!inCanvas) {
+    throw new Error(`${target} is not in a canvas frame`);
+  }
+  await target.waitFor({ state: "visible", timeout: remaining() });
+  await target.scrollIntoViewIfNeeded({ timeout: remaining() });
+
+  // Page coordinates include movement of the artboard during zoom and scroll.
+  const page = target.page();
+  let prev = await target.boundingBox({ timeout: remaining() });
+  for (;;) {
+    await page.waitForFunction(
+      () => new Promise<number>(requestAnimationFrame),
+      undefined,
+      { timeout: remaining() },
+    );
+    const box = await target.boundingBox({ timeout: remaining() });
+    if (
+      box &&
+      prev &&
+      box.x === prev.x &&
+      box.y === prev.y &&
+      box.width === prev.width &&
+      box.height === prev.height
+    ) {
+      return remaining();
+    }
+    prev = box;
+  }
+}
 
 export interface ExpectedFormItem {
   label: string;
@@ -11,6 +87,22 @@ export function getStudioFrame(page: Page): FrameLocator {
   return page
     .frameLocator("iframe.studio-frame")
     .frameLocator("iframe.__wab_studio-frame");
+}
+
+/**
+ * Returns the studio's window frame, i.e. the one with `window.dbg.studioCtx`,
+ * for `evaluate` calls. Use `getStudioFrame` for locators.
+ */
+export async function getStudioWindowFrame(page: Page): Promise<Frame> {
+  for (const frame of page.frames()) {
+    const isStudio = await frame
+      .evaluate(() => !!(window as any).dbg?.studioCtx)
+      .catch(() => false);
+    if (isStudio) {
+      return frame;
+    }
+  }
+  throw new Error("Couldn't find the studio frame");
 }
 
 export async function waitForFrameToLoad(page: Page) {
@@ -31,6 +123,58 @@ export async function waitForFrameToLoad(page: Page) {
 }
 
 /**
+ * Waits for every frame of the current arena to render.
+ *
+ * @param studio The studio's window frame, if already known
+ */
+export async function waitForArenaFrames(page: Page, studio?: Frame) {
+  studio ??= await getStudioWindowFrame(page);
+  await studio.waitForFunction(
+    () => {
+      const sc = (window as any).dbg.studioCtx;
+      const arena = sc.currentArena;
+      if (!arena) {
+        return false;
+      }
+      // See getArenaFrames
+      const frames =
+        arena.children ??
+        (arena._focusedFrame
+          ? [arena._focusedFrame]
+          : [arena.matrix, arena.customMatrix]
+              .flatMap((m: any) => m.rows.flatMap((r: any) => r.cols))
+              .map((cell: any) => cell.frame));
+      return frames.every(
+        (frame: any) =>
+          sc.tryGetViewCtxForFrame(frame)?.csEvaluator?.renderCount > 0,
+      );
+    },
+    undefined,
+    { timeout: 60000 },
+  );
+}
+
+/**
+ * Replaces this context's e2e devflags cookie so the server applies `flags` over
+ * its e2e defaults (arrays replace, not merge). Call before goToProject.
+ */
+export async function setE2eDevFlags(
+  page: Page,
+  flags: Record<string, unknown>,
+) {
+  const context = page.context();
+  const cookie = (await context.cookies()).find(
+    (c) => c.name === E2E_DEVFLAGS_COOKIE_NAME,
+  );
+  if (!cookie) {
+    throw new Error(`No ${E2E_DEVFLAGS_COOKIE_NAME} cookie to override`);
+  }
+  await context.addCookies([
+    { ...cookie, value: encodeURIComponent(JSON.stringify(flags)) },
+  ]);
+}
+
+/**
  * Go to a project page and wait for the studio to load
  */
 export async function goToProject(
@@ -39,7 +183,7 @@ export async function goToProject(
   options?: {
     timeout?: number;
     waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit";
-  }
+  },
 ) {
   await page.goto(url, options);
   await waitForFrameToLoad(page);
@@ -47,26 +191,18 @@ export async function goToProject(
 
 export async function getComponentUuid(
   page: Page,
-  componentName: string
+  componentName: string,
 ): Promise<string | null> {
-  for (const frame of page.frames()) {
-    const uuid = await frame
-      .evaluate((name: string) => {
-        const win = window as any;
-        if (win.dbg && win.dbg.studioCtx) {
-          const component = win.dbg.studioCtx.site.components.find(
-            (c: any) => c.name === name
-          );
-          return component?.uuid ?? null;
-        }
-        return null;
-      }, componentName)
-      .catch(() => null);
-    if (uuid) {
-      return uuid;
-    }
+  const studio = await getStudioWindowFrame(page).catch(() => null);
+  if (!studio) {
+    return null;
   }
-  return null;
+  return studio.evaluate((name: string) => {
+    const component = (window as any).dbg.studioCtx.site.components.find(
+      (c: any) => c.name === name,
+    );
+    return component?.uuid ?? null;
+  }, componentName);
 }
 
 function escapeRegex(value: string) {
@@ -96,7 +232,7 @@ async function resolveFormItem(root: FrameLocator, item: ExpectedFormItem) {
 
 export async function checkFormValues(
   expectedFormItems: ExpectedFormItem[],
-  root: FrameLocator
+  root: FrameLocator,
 ) {
   for (const item of expectedFormItems) {
     const formItem = await resolveFormItem(root, item);
@@ -106,7 +242,7 @@ export async function checkFormValues(
       // Case-insensitive since bundle labels can differ in casing from the field name.
       const containsRegex = new RegExp(escapeRegex(item.label), "i");
       await expect(
-        formItem.locator(".ant-form-item-label label")
+        formItem.locator(".ant-form-item-label label"),
       ).toContainText(containsRegex, { timeout: 15000 });
     }
     if (item.value == null) {
@@ -117,17 +253,17 @@ export async function checkFormValues(
     switch (item.type) {
       case "Text Area":
         await expect(
-          formItem.locator(`textarea[name="${item.name}"]`)
+          formItem.locator(`textarea[name="${item.name}"]`),
         ).toHaveValue(valueStr);
         break;
       case "Checkbox":
         await expect(
-          formItem.locator(`input[type="checkbox"][name="${item.name}"]`)
+          formItem.locator(`input[type="checkbox"][name="${item.name}"]`),
         ).toBeChecked();
         break;
       case "Radio Group":
         await expect(
-          formItem.locator(`input[type="radio"][value="${item.value}"]`)
+          formItem.locator(`input[type="radio"][value="${item.value}"]`),
         ).toBeChecked();
         break;
       case "Select": {
@@ -144,7 +280,7 @@ export async function checkFormValues(
         break;
       default:
         await expect(
-          formItem.locator(`input[name="${item.name}"]`)
+          formItem.locator(`input[name="${item.name}"]`),
         ).toHaveValue(valueStr);
     }
   }
@@ -156,7 +292,7 @@ export async function updateFormValuesInLiveMode(
     selects?: Record<string, any>;
     radios?: Record<string, any>;
   },
-  root: FrameLocator
+  root: FrameLocator,
 ) {
   const { inputs = {}, selects = {}, radios = {} } = newValues;
 
@@ -211,7 +347,7 @@ export function getFormValue(expectedFormItems: ExpectedFormItem[]): string {
   const values = Object.fromEntries(
     expectedFormItems
       .filter((formItem) => formItem.value != null)
-      .map((formItem) => [formItem.name, formItem.value])
+      .map((formItem) => [formItem.name, formItem.value]),
   );
   return JSON.stringify(values, Object.keys(values).sort());
 }

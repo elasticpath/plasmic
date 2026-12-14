@@ -17,14 +17,14 @@ export async function addTextElement(studioCtx: StudioCtx) {
   }
   const tplTree = vc.arenaFrame().container.component.tplTree;
   const target = flattenTpls(tplTree).find(
-    (tpl) => !isKnownTplSlot(tpl) && tpl.name === "mainTextContainer"
+    (tpl) => !isKnownTplSlot(tpl) && tpl.name === "mainTextContainer",
   );
   await studioCtx.change(() => {
     vc.viewOps.tryInsertInsertableSpec(
       INSERTABLES_MAP[AddItemKey.text] as AddTplItem,
       InsertRelLoc.append,
       undefined,
-      target
+      target,
     );
     return ok();
   });
@@ -52,8 +52,4 @@ export async function waitElementToBeVisible(selector: string) {
   await waitUntil(() => isVisible(selector), {
     maxTimeout: VISIBILITY_MAX_WAIT,
   });
-}
-
-export async function sleep(ms: number) {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }

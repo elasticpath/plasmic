@@ -3,11 +3,15 @@ import { expect } from "@playwright/test";
 import { PageModels, test } from "../fixtures/test";
 import { switchInteractiveMode } from "../utils/auto-open-utils";
 import { modifierKey } from "../utils/key-utils";
-import { goToProject, waitForFrameToLoad } from "../utils/studio-utils";
+import {
+  clickInCanvas,
+  goToProject,
+  waitForFrameToLoad,
+} from "../utils/studio-utils";
 
 async function createAndSwitchToButtonArena(
   page: Page,
-  models: PageModels
+  models: PageModels,
 ): Promise<FrameLocator> {
   await models.studio.createNewPageInOwnArena("Homepage");
   await waitForFrameToLoad(page);
@@ -30,7 +34,7 @@ async function createAndSwitchToButtonArena(
 
 async function waitForVariantFrame(
   models: PageModels,
-  action: () => Promise<void>
+  action: () => Promise<void>,
 ): Promise<FrameLocator> {
   const existingCount = await models.studio.frames.count();
   await action();
@@ -44,7 +48,7 @@ async function waitForVariantFrame(
   }
 
   const newFrame = models.studio.frame.frameLocator(
-    `.canvas-editor__frames .canvas-editor__viewport[data-test-frame-uid="${frameUid}"]`
+    `.canvas-editor__frames .canvas-editor__viewport[data-test-frame-uid="${frameUid}"]`,
   );
   await newFrame.locator("body").waitFor({ state: "attached", timeout: 60000 });
 
@@ -52,11 +56,13 @@ async function waitForVariantFrame(
 }
 
 async function addRegisteredVariantFromVariantsTab(
-  page: Page,
   models: PageModels,
   variantName: string,
-  { expectNewFrame = true }: { expectNewFrame?: boolean } = {}
+  { expectNewFrame = true }: { expectNewFrame?: boolean } = {},
 ): Promise<FrameLocator | null> {
+  const variantSelectorButton = models.studio.frame.locator(
+    '[data-test-id="variant-selector-button"]',
+  );
   const action = async () => {
     const registeredVariantsSection = models.studio.frame
       .locator('[data-test-class="variants-section"]')
@@ -64,9 +70,12 @@ async function addRegisteredVariantFromVariantsTab(
     await registeredVariantsSection
       .locator('[data-test-class="add-variant-button"]')
       .click();
-    await page.waitForTimeout(500);
-    await page.keyboard.type(variantName);
-    await page.keyboard.press("Enter");
+    await variantSelectorButton.waitFor({ state: "visible", timeout: 15000 });
+
+    const selectorInput = variantSelectorButton.locator("..").locator("input");
+    await selectorInput.fill(variantName);
+    await selectorInput.press("Enter");
+    await expect(variantSelectorButton).toBeEnabled({ timeout: 15000 });
   };
 
   let frame: FrameLocator | null = null;
@@ -76,12 +85,7 @@ async function addRegisteredVariantFromVariantsTab(
     await action();
   }
 
-  const variantSelectorButton = models.studio.frame.locator(
-    '[data-test-id="variant-selector-button"]'
-  );
-  await variantSelectorButton.waitFor({ state: "visible", timeout: 5000 });
   await variantSelectorButton.click();
-  await page.waitForTimeout(500);
 
   await expectVariantPresent(models, variantName);
 
@@ -91,7 +95,7 @@ async function addRegisteredVariantFromVariantsTab(
 async function editRegisteredVariantFromCanvas(
   page: Page,
   models: PageModels,
-  newVariantName: string
+  newVariantName: string,
 ) {
   const variantsList = models.studio.frame
     .locator('[class*="variantsList"]')
@@ -111,7 +115,7 @@ async function editRegisteredVariantFromVariantsTab(
   page: Page,
   models: PageModels,
   existingVariantName: string,
-  newVariantName: string
+  newVariantName: string,
 ) {
   await models.studio.rightPanel.switchToComponentDataTab();
   const variantRow = models.studio.frame
@@ -132,7 +136,7 @@ async function editRegisteredVariantFromVariantsTab(
 
 async function deleteRegisteredVariantFromVariantsTab(
   models: PageModels,
-  variantName: string
+  variantName: string,
 ) {
   await models.studio.rightPanel.switchToComponentDataTab();
   const variantRow = models.studio.frame
@@ -164,6 +168,14 @@ async function expectVariantAbsent(models: PageModels, variantName: string) {
   await expect(getVariantRows(models, variantName)).toHaveCount(0);
 }
 
+async function setButtonFontSize(models: PageModels, size: string) {
+  await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
+  await models.studio.rightPanel.designTabButton.click();
+  const input = models.studio.rightPanel.fontSizeInput.nth(1);
+  await input.fill(size);
+  await input.press("Enter");
+}
+
 async function resetVariants(models: PageModels) {
   await models.studio.rightPanel.switchToComponentDataTab();
   const baseVariant = models.studio.frame
@@ -174,7 +186,7 @@ async function resetVariants(models: PageModels) {
     await baseVariant.click();
   } else {
     const activeVariants = models.studio.frame.locator(
-      '[data-test-class="variant-pin-button-deactivate"]'
+      '[data-test-class="variant-pin-button-deactivate"]',
     );
     const count = await activeVariants.count();
     for (let i = 0; i < count; i++) {
@@ -185,7 +197,7 @@ async function resetVariants(models: PageModels) {
 
 async function activateRegisteredVariant(
   models: PageModels,
-  variantName: string
+  variantName: string,
 ) {
   await models.studio.rightPanel.switchToComponentDataTab();
   const row = models.studio.frame
@@ -219,7 +231,7 @@ test.describe("registered variants", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -227,11 +239,7 @@ test.describe("registered variants", () => {
     await createAndSwitchToButtonArena(page, models);
 
     await models.studio.leftPanel.switchToTreeTab();
-    await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
-    await models.studio.rightPanel.designTabButton.click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).fill("15px");
-    await page.keyboard.press("Enter");
+    await setButtonFontSize(models, "15px");
 
     await models.studio.rightPanel.switchToComponentDataTab();
     await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
@@ -239,26 +247,26 @@ test.describe("registered variants", () => {
     await expectVariantAbsent(models, "Hovered");
 
     const hoverFrame = await addRegisteredVariantFromVariantsTab(
-      page,
       models,
-      "Hovered"
+      "Hovered",
     );
-
-    await expectVariantPresent(models, "Hovered");
+    if (!hoverFrame) {
+      throw new Error("Expected a new variant frame to be created");
+    }
 
     await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
-    await page.waitForTimeout(500);
+    await clickInCanvas(
+      hoverFrame.getByText("Button", { exact: true }).first(),
+    );
     await page.keyboard.press("Enter");
-    await page.keyboard.press("Enter");
-    await page.waitForTimeout(500);
 
-    const editingElem = hoverFrame!.locator(".__wab_editing").first();
-    await editingElem.waitFor({ state: "attached", timeout: 10000 });
+    const editingElem = hoverFrame.locator(".__wab_editing").first();
+    await editingElem.waitFor({ state: "visible", timeout: 15000 });
 
     const contentEditable = editingElem
       .locator('[contenteditable="true"]')
       .first();
-    await contentEditable.waitFor({ state: "attached", timeout: 5000 });
+    await contentEditable.waitFor({ state: "visible", timeout: 15000 });
     await page.waitForTimeout(500);
 
     await page.keyboard.press(`${modifierKey}+a`);
@@ -266,10 +274,7 @@ test.describe("registered variants", () => {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(500);
 
-    await models.studio.rightPanel.designTabButton.click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).fill("20px");
-    await page.keyboard.press("Enter");
+    await setButtonFontSize(models, "20px");
 
     await models.studio.withinLiveMode(async (liveFrame) => {
       const button = liveFrame.getByText("Button").first();
@@ -297,7 +302,7 @@ test.describe("registered variants", () => {
     await page.waitForTimeout(200);
 
     const confirmButton = models.studio.frame.locator(
-      '[data-test-id="confirm"]'
+      '[data-test-id="confirm"]',
     );
     await confirmButton.waitFor({ state: "visible", timeout: 5000 });
     await confirmButton.click();
@@ -352,11 +357,7 @@ test.describe("registered variants", () => {
     await createAndSwitchToButtonArena(page, models);
 
     await models.studio.leftPanel.switchToTreeTab();
-    await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
-    await models.studio.rightPanel.designTabButton.click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).fill("15px");
-    await page.keyboard.press("Enter");
+    await setButtonFontSize(models, "15px");
 
     await models.studio.rightPanel.switchToComponentDataTab();
     await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
@@ -364,25 +365,18 @@ test.describe("registered variants", () => {
     await expectVariantAbsent(models, "Hovered");
 
     const hoverFrame = await addRegisteredVariantFromVariantsTab(
-      page,
       models,
-      "Hovered"
+      "Hovered",
     );
 
     if (!hoverFrame) {
       throw new Error("Expected a new variant frame to be created");
     }
 
-    await expectVariantPresent(models, "Hovered");
     await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
-    await page.waitForTimeout(500);
-
     const textElement = hoverFrame.getByText("Button").first();
-    await textElement.click();
-    await page.waitForTimeout(500);
-
+    await clickInCanvas(textElement);
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(1000);
 
     const editingElem = hoverFrame.locator(".__wab_editing").first();
     await editingElem.waitFor({ state: "visible", timeout: 5000 });
@@ -406,10 +400,7 @@ test.describe("registered variants", () => {
 
     await editingElem.waitFor({ state: "detached", timeout: 5000 });
 
-    await models.studio.rightPanel.designTabButton.click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).fill("20px");
-    await page.keyboard.press("Enter");
+    await setButtonFontSize(models, "20px");
 
     await models.studio.withinLiveMode(async (liveFrame) => {
       const button = liveFrame.getByText("Button").first();
@@ -448,7 +439,7 @@ test.describe("registered variants", () => {
       page,
       models,
       "Hovered",
-      "Pressed"
+      "Pressed",
     );
     await expectVariantPresent(models, "Pressed");
     await expectVariantAbsent(models, "Hovered");
@@ -484,11 +475,7 @@ test.describe("registered variants", () => {
     await createAndSwitchToButtonArena(page, models);
 
     await models.studio.leftPanel.switchToTreeTab();
-    await models.studio.leftPanel.selectTreeNode(["Aria Button"]);
-    await models.studio.rightPanel.designTabButton.click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).click();
-    await models.studio.rightPanel.fontSizeInput.nth(1).fill("15px");
-    await page.keyboard.press("Enter");
+    await setButtonFontSize(models, "15px");
 
     await models.studio.turnOffDesignMode();
 
@@ -498,7 +485,7 @@ test.describe("registered variants", () => {
 
     await expectVariantAbsent(models, "Disabled");
 
-    await addRegisteredVariantFromVariantsTab(page, models, "Disabled", {
+    await addRegisteredVariantFromVariantsTab(models, "Disabled", {
       expectNewFrame: false,
     });
     await expectVariantPresent(models, "Disabled");
@@ -568,7 +555,7 @@ test.describe("registered variants", () => {
 
     await models.studio.withinLiveMode(async (liveFrame) => {
       await expect(
-        liveFrame.getByRole("button", { name: "this button is disabled" })
+        liveFrame.getByRole("button", { name: "this button is disabled" }),
       ).toHaveCSS("font-size", "20px");
       await expect(liveFrame.getByText("Button", { exact: true })).toBeHidden();
     });
@@ -584,7 +571,7 @@ test.describe("registered variants", () => {
       page,
       models,
       "Disabled",
-      "Hovered"
+      "Hovered",
     );
     await expectVariantPresent(models, "Hovered");
     await expectVariantAbsent(models, "Disabled");

@@ -1,5 +1,5 @@
 import type { ViewCtx } from "@/wab/client/studio-ctx/view-ctx";
-import { asyncTimeout, withoutNils } from "@/wab/shared/common";
+import { delay, isNonNil } from "@/wab/shared/common";
 import type { CanvasEnv } from "@/wab/shared/eval";
 import type { TplNode } from "@/wab/shared/model/classes";
 import { isPlasmicUndefinedDataErrorPromise } from "@plasmicapp/data-sources";
@@ -47,10 +47,10 @@ function bagValues(bag: unknown): unknown[] {
 }
 
 function collectPendingQueryPromises(env: CanvasEnv): Promise<unknown>[] {
-  return withoutNils([
+  return [
     ...bagValues(env.$q).map(getPendingServerQueryPromise),
     ...bagValues(env.$queries).map(getPendingDataQueryPromise),
-  ]);
+  ].filter(isNonNil);
 }
 
 /**
@@ -66,13 +66,13 @@ function collectPendingQueryPromises(env: CanvasEnv): Promise<unknown>[] {
 export async function waitForCanvasEnvSettled(
   viewCtx: ViewCtx,
   tpl: TplNode,
-  opts: SettleOpts = {}
+  opts: SettleOpts = {},
 ): Promise<CanvasEnv | undefined> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_SETTLE_TIMEOUT_MS;
   const deadline = performance.now() + timeoutMs;
   const timeLeft = () => deadline - performance.now();
   const withDeadline = <T>(p: Promise<T>) =>
-    Promise.race([p, asyncTimeout(timeLeft()).then(() => "timeout" as const)]);
+    Promise.race([p, delay(timeLeft()).then(() => "timeout" as const)]);
 
   // Wait for the val tree to exist and the sync queue to go idle.
   if (viewCtx.isStale()) {

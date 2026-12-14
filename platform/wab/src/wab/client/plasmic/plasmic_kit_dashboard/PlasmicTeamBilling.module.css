@@ -139,9 +139,23 @@
 .text___0IM {
   font-size: 16px;
 }
-.priceTierPicker:global(.__wab_instance) {
+.priceTierPicker {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   max-width: 100%;
   position: relative;
+}
+.priceTierPickerPlaceholder {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-height: 160px;
+  justify-content: center;
+  align-items: center;
+  background: rgb(242, 242, 242);
+  border-radius: 8px;
 }
 .premiumSections {
   display: flex;
@@ -231,27 +245,6 @@
 .freeBoxtier_enterprise___2CSw5Ph4X {
   display: none;
 }
-.changeSeatsButton:global(.__wab_instance) {
-  position: relative;
-}
-.svg__zyBz8 {
-  display: flex;
-  position: relative;
-  object-fit: cover;
-  width: 16px;
-  height: 16px;
-}
-.text__uzg1X {
-  height: auto;
-  font-size: 14px;
-}
-.svg__a4XtS {
-  display: flex;
-  position: relative;
-  object-fit: cover;
-  width: 16px;
-  height: 1em;
-}
 .changeCreditCardButton:global(.__wab_instance) {
   position: relative;
 }
@@ -298,7 +291,7 @@
   align-items: flex-start;
   justify-content: flex-end;
 }
-.svg__yg250 {
+.svg__v2Na3 {
   display: flex;
   position: relative;
   object-fit: cover;
@@ -307,7 +300,7 @@
 .text__iI7N {
   font-size: 14px;
 }
-.svg__pTzp5 {
+.svg__qevmO {
   display: flex;
   position: relative;
   object-fit: cover;

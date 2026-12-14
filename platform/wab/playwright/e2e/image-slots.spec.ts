@@ -1,6 +1,10 @@
 import { expect } from "@playwright/test";
 import { test } from "../fixtures/test";
-import { goToProject } from "../utils/studio-utils";
+import {
+  clickInCanvas,
+  goToProject,
+  rightclickInCanvas,
+} from "../utils/studio-utils";
 import { undoAndRedo } from "../utils/undo-and-redo";
 
 test.describe("image-slots", () => {
@@ -17,7 +21,7 @@ test.describe("image-slots", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -43,7 +47,7 @@ test.describe("image-slots", () => {
 
     await page.mouse.move(
       sourceBox!.x + sourceBox!.width / 2,
-      sourceBox!.y + sourceBox!.height / 2
+      sourceBox!.y + sourceBox!.height / 2,
     );
     await page.mouse.down();
     await page.mouse.move(
@@ -51,7 +55,7 @@ test.describe("image-slots", () => {
       targetBox!.y + targetBox!.y / 2,
       {
         steps: 20,
-      }
+      },
     );
     await page.mouse.up();
 
@@ -72,7 +76,7 @@ test.describe("image-slots", () => {
     const widgetCanvas = widgetFrame;
     const widgetRootChildren = widgetCanvas.locator(".__wab_instance > *");
     await widgetRootChildren.last().waitFor({ state: "visible" });
-    await widgetRootChildren.last().click({ force: true });
+    await clickInCanvas(widgetRootChildren.last());
     await models.studio.convertToSlot();
     await page.waitForTimeout(300);
 
@@ -102,7 +106,7 @@ test.describe("image-slots", () => {
       const slotContent = getSecondImageSlotContent();
       await slotContent.waitFor({ state: "visible", timeout: 15000 });
       await slotContent.scrollIntoViewIfNeeded();
-      await slotContent.click({ force: true });
+      await clickInCanvas(slotContent);
     }
 
     await selectSecondImageSlotContent();
@@ -112,7 +116,7 @@ test.describe("image-slots", () => {
     const selectionTag = artboardFrame2
       .contentFrame()
       .locator(".__wab_img_instance");
-    await selectionTag.click({ button: "right", force: true });
+    await rightclickInCanvas(selectionTag);
     const revertButton = models.studio.frame.getByText("Revert to");
     await revertButton.scrollIntoViewIfNeeded();
     await revertButton.click();
@@ -127,7 +131,7 @@ test.describe("image-slots", () => {
     await page.waitForTimeout(100);
     const imgUrl = "https://placehold.co/50x50";
     const imageUrlInput = models.studio.rightPanel.frame.locator(
-      '[data-test-id="image-url-input"]'
+      '[data-test-id="image-url-input"]',
     );
     await imageUrlInput.clear();
     await imageUrlInput.fill(imgUrl);

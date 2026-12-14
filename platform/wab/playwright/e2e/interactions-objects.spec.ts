@@ -3,7 +3,7 @@ import { test } from "../fixtures/test";
 
 import bundles from "../bundles";
 import { ObjectInteractionsArena } from "../models/arenas/object-interactions";
-import { goToProject } from "../utils/studio-utils";
+import { clickInCanvas, goToProject } from "../utils/studio-utils";
 
 const BUNDLE_NAME = "state-management";
 
@@ -19,7 +19,7 @@ test.describe("state-management-object-interactions", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -31,7 +31,7 @@ test.describe("state-management-object-interactions", () => {
     await models.studio.switchArena("object interactions");
     const arena = await ObjectInteractionsArena.init(page);
     //WHEN
-    await arena.setToButton.click({ force: true });
+    await clickInCanvas(arena.setToButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -45,7 +45,7 @@ test.describe("state-management-object-interactions", () => {
       },
     ]);
 
-    await arena.clearButton.click({ force: true });
+    await clickInCanvas(arena.clearButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -62,11 +62,11 @@ test.describe("state-management-object-interactions", () => {
     await models.studio.withinLiveMode(async (liveFrame) => {
       await expect(liveFrame.locator("body")).toBeVisible();
       await expect(
-        liveFrame.getByText(JSON.stringify({ a: 1, b: 2 }))
+        liveFrame.getByText(JSON.stringify({ a: 1, b: 2 })),
       ).toBeVisible();
       await liveFrame.getByRole("button", { name: "Set to" }).click();
       await expect(
-        liveFrame.getByText(JSON.stringify({ a: 3, b: 4 }))
+        liveFrame.getByText(JSON.stringify({ a: 3, b: 4 })),
       ).toBeVisible();
       await liveFrame.getByRole("button", { name: "Clear" }).click();
       await expect(liveFrame.getByText("undefined")).toBeVisible();
@@ -75,9 +75,7 @@ test.describe("state-management-object-interactions", () => {
     await models.studio.switchArena("array interactions");
     const arrayArena = await ObjectInteractionsArena.init(page);
 
-    await arrayArena.contentFrame.getByText("Set to").first().click({
-      force: true,
-    });
+    await clickInCanvas(arrayArena.contentFrame.getByText("Set to").first());
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -91,11 +89,9 @@ test.describe("state-management-object-interactions", () => {
       },
     ]);
 
-    await arrayArena.contentFrame
-      .getByText("Remove foo", { exact: true })
-      .click({
-        force: true,
-      });
+    await clickInCanvas(
+      arrayArena.contentFrame.getByText("Remove foo", { exact: true }),
+    );
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -112,9 +108,7 @@ test.describe("state-management-object-interactions", () => {
       },
     ]);
 
-    await arrayArena.contentFrame.getByText("Remove below foo").click({
-      force: true,
-    });
+    await clickInCanvas(arrayArena.contentFrame.getByText("Remove below foo"));
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -131,9 +125,7 @@ test.describe("state-management-object-interactions", () => {
       },
     ]);
 
-    await arrayArena.contentFrame.getByText("Push element").click({
-      force: true,
-    });
+    await clickInCanvas(arrayArena.contentFrame.getByText("Push element"));
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -147,9 +139,7 @@ test.describe("state-management-object-interactions", () => {
       },
     ]);
 
-    await arrayArena.contentFrame.getByText("Clear variable").click({
-      force: true,
-    });
+    await clickInCanvas(arrayArena.contentFrame.getByText("Clear variable"));
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [

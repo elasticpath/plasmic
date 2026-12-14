@@ -37,7 +37,7 @@ import {
 } from "@/wab/client/typography-utils";
 import { makeVariantedStylesHelperFromCurrentCtx } from "@/wab/client/utils/style-utils";
 import { derefTokenRefs, tokenTypeDimOpts } from "@/wab/commons/StyleToken";
-import { ensure, filterMapTruthy, maybe } from "@/wab/shared/common";
+import { ensure, isTruthy, maybe } from "@/wab/shared/common";
 import { siteFinalStyleTokensAllDeps } from "@/wab/shared/core/site-style-tokens";
 import { fontWeightNumber, parseCssNumericNew } from "@/wab/shared/css";
 import { VariantedStylesHelper } from "@/wab/shared/VariantedStylesHelper";
@@ -63,7 +63,7 @@ export const Typography = observer(_Typography);
 
 function mkFontWeightOptions(
   sc: StyleComponent,
-  currentFontWeight: string | undefined
+  currentFontWeight: string | undefined,
 ): StyleSelectOption[] {
   const exp = sc.exp();
 
@@ -75,16 +75,18 @@ function mkFontWeightOptions(
     .fontManager.availFonts()
     .find((font) => font.fontFamily === fontFamily);
 
-  return filterMapTruthy(fontWeightOptions, (option) =>
-    isValidFontWeight(option.value, spec)
-      ? option
-      : option.value == currentFontWeight
-      ? // font-weight is set to a value that is not supported by this font. In
-        // this case, we want to show the current value for font-weight in the
-        // options, but disabled.
-        { ...option, isDisabled: true }
-      : false
-  );
+  return fontWeightOptions
+    .map((option) =>
+      isValidFontWeight(option.value, spec)
+        ? option
+        : option.value == currentFontWeight
+          ? // font-weight is set to a value that is not supported by this font. In
+            // this case, we want to show the current value for font-weight in the
+            // options, but disabled.
+            { ...option, isDisabled: true }
+          : false,
+    )
+    .filter(isTruthy);
 }
 
 function _Typography({
@@ -101,7 +103,7 @@ function _Typography({
 
   const currentFontWeight = maybe(
     exp.get("font-weight"),
-    (x) => `${fontWeightNumber(x)}`
+    (x) => `${fontWeightNumber(x)}`,
   );
 
   return (
@@ -162,14 +164,14 @@ function _Typography({
                 if (val) {
                   const derefedVal = derefTokenRefs(
                     siteFinalStyleTokensAllDeps(sc.studioCtx().site),
-                    val
+                    val,
                   );
                   const parsed = parseCssNumericNew(derefedVal);
                   if (
                     parsed?.units &&
                     ["em", "%", "rem"].includes(parsed.units)
                   ) {
-                    notification.warn({
+                    notification.warning({
                       message:
                         "Font size is set in relative units (em, %, rem). This may cause unexpected results when font size is inherited.",
                     });
@@ -254,8 +256,8 @@ function _Typography({
           {
             collapsible: !isSetOrInherited(
               getValueSetState(
-                ...sc.definedIndicators("line-height", "letter-spacing")
-              )
+                ...sc.definedIndicators("line-height", "letter-spacing"),
+              ),
             ),
             content: (
               <LetterSpacingLineHeightControls readOnly={readOnly} vsh={vsh} />
@@ -264,8 +266,8 @@ function _Typography({
           {
             collapsible: !isSetOrInherited(
               getValueSetState(
-                ...sc.definedIndicators("user-select", "text-transform")
-              )
+                ...sc.definedIndicators("user-select", "text-transform"),
+              ),
             ),
             content: (
               <>
@@ -306,7 +308,7 @@ function _Typography({
           },
           {
             collapsible: !isSetOrInherited(
-              getValueSetState(...sc.definedIndicators("white-space"))
+              getValueSetState(...sc.definedIndicators("white-space")),
             ),
             content: (
               <>
@@ -318,7 +320,7 @@ function _Typography({
                     onChange={(val) => {
                       props.onChange(
                         "white-space",
-                        val ? "pre-wrap" : "nowrap"
+                        val ? "pre-wrap" : "nowrap",
                       );
                       if (val) {
                         props.unset("text-overflow");
@@ -350,8 +352,8 @@ function _Typography({
                             "text-overflow",
                             ensure(
                               val,
-                              "Unexpected undefined text-overflow value"
-                            )
+                              "Unexpected undefined text-overflow value",
+                            ),
                           );
                           props.onChange("overflow", "hidden");
                         }
