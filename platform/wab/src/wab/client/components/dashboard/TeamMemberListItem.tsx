@@ -1,5 +1,7 @@
 import TextWithInfo from "@/wab/client/components/TextWithInfo";
+import { FormattedTime } from "@/wab/client/components/time/FormattedTime";
 import { Matcher } from "@/wab/client/components/view-common";
+import Select from "@/wab/client/components/widgets/Select";
 import {
   commenterTooltip,
   contentCreatorTooltip,
@@ -9,7 +11,6 @@ import {
   developerTooltip,
   viewerTooltip,
 } from "@/wab/client/components/widgets/plasmic/PermissionItem";
-import Select from "@/wab/client/components/widgets/Select";
 import { useAppCtx } from "@/wab/client/contexts/AppContexts";
 import {
   DefaultTeamMemberListItemProps,
@@ -18,15 +19,14 @@ import {
 import {
   ApiFeatureTier,
   ApiPermission,
-  TeamId,
   TeamMember,
 } from "@/wab/shared/ApiSchema";
 import { fullName, getUserEmail } from "@/wab/shared/ApiSchemaUtil";
+import { GrantableAccessLevel, accessLevelRank } from "@/wab/shared/EntUtil";
 import { ensure } from "@/wab/shared/common";
-import { accessLevelRank, GrantableAccessLevel } from "@/wab/shared/EntUtil";
+import { formatRelative, toInstant } from "@/wab/shared/utils/date-utils";
 import { HTMLElementRefOf } from "@plasmicapp/react-web";
 import { Menu, Tooltip } from "antd";
-import moment from "moment";
 import * as React from "react";
 
 interface TeamMemberListItemProps extends DefaultTeamMemberListItemProps {
@@ -37,13 +37,12 @@ interface TeamMemberListItemProps extends DefaultTeamMemberListItemProps {
   changeRole: (email: string, role?: GrantableAccessLevel) => Promise<void>;
   removeUser: (email: string) => Promise<void>;
   disabled?: boolean;
-  teamId?: TeamId;
   perms: ApiPermission[];
 }
 
 function TeamMemberListItem_(
   props: TeamMemberListItemProps,
-  ref: HTMLElementRefOf<"div">
+  ref: HTMLElementRefOf<"div">,
 ) {
   const {
     user,
@@ -53,7 +52,6 @@ function TeamMemberListItem_(
     changeRole,
     removeUser,
     disabled,
-    teamId,
     perms,
     ...rest
   } = props;
@@ -73,7 +71,7 @@ function TeamMemberListItem_(
   const roleValue =
     !!perm &&
     ["owner", "editor", "designer", "content", "commenter", "viewer"].includes(
-      perm.accessLevel
+      perm.accessLevel,
     )
       ? perm.accessLevel
       : "none";
@@ -85,15 +83,20 @@ function TeamMemberListItem_(
       root={{ ref }}
       {...rest}
       name={matcher.boldSnippets(
-        user.type === "user" ? fullName(user) : user.email
+        user.type === "user" ? fullName(user) : user.email,
       )}
       email={matcher.boldSnippets(
-        user.type === "user" ? getUserEmail(user) : user.email
+        user.type === "user" ? getUserEmail(user) : user.email,
       )}
       lastActive={
-        user.type === "user" && user.lastActive
-          ? moment(user.lastActive).fromNow()
-          : "never"
+        user.type === "user" && user.lastActive ? (
+          <FormattedTime
+            value={toInstant(user.lastActive)}
+            format={formatRelative}
+          />
+        ) : (
+          "never"
+        )
       }
       numProjects={`${
         user.type === "user" && user.projectsCreated ? user.projectsCreated : 0
@@ -127,13 +130,7 @@ function TeamMemberListItem_(
             Owner
           </Select.Option>,
           <Select.Option value="editor">{developerTooltip}</Select.Option>,
-          <Select.Option
-            value="content"
-            style={{
-              display: appCtx.appConfig.contentOnly ? undefined : "none",
-            }}
-            isDisabled={!tier.contentRole}
-          >
+          <Select.Option value="content" isDisabled={!tier.contentRole}>
             {tier.contentRole ? (
               contentCreatorTooltip
             ) : (
@@ -142,13 +139,7 @@ function TeamMemberListItem_(
               </TextWithInfo>
             )}
           </Select.Option>,
-          <Select.Option
-            value="designer"
-            style={{
-              display: appCtx.appConfig.contentOnly ? undefined : "none",
-            }}
-            isDisabled={!tier.designerRole}
-          >
+          <Select.Option value="designer" isDisabled={!tier.designerRole}>
             {tier.designerRole ? (
               designerTooltip
             ) : (

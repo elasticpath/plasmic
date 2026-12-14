@@ -14,16 +14,49 @@
 import * as React from "react";
 
 import {
+  Flex as Flex__,
+  MultiChoiceArg,
+  PlasmicDataSourceContextProvider as PlasmicDataSourceContextProvider__,
+  PlasmicIcon as PlasmicIcon__,
+  PlasmicImg as PlasmicImg__,
+  PlasmicLink as PlasmicLink__,
+  PlasmicPageGuard as PlasmicPageGuard__,
+  SingleBooleanChoiceArg,
+  SingleChoiceArg,
+  Stack as Stack__,
+  StrictProps,
+  Trans as Trans__,
   classNames,
   createPlasmicElementProxy,
   deriveRenderOpts,
-  Flex as Flex__,
-  PlasmicImg as PlasmicImg__,
-  StrictProps,
+  ensureGlobalVariants,
+  generateOnMutateForSpec,
+  generateStateOnChangeProp,
+  generateStateOnChangePropForCodeComponents,
+  generateStateValueProp,
+  get as $stateGet,
+  hasVariant,
+  initializeCodeComponentStates,
+  initializePlasmicStates,
+  makeFragment,
+  omit,
+  pick,
+  renderPlasmicSlot,
+  set as $stateSet,
+  useCurrentUser,
+  useDollarState,
+  usePlasmicTranslator,
   useTrigger,
+  wrapWithClassName
 } from "@plasmicapp/react-web";
-import { useDataEnv } from "@plasmicapp/react-web/lib/host";
+import {
+  DataCtxReader as DataCtxReader__,
+  useDataEnv,
+  useGlobalActions
+} from "@plasmicapp/react-web/lib/host";
 
+import { Tooltip } from "../../components/plexus/Tooltip"; // plasmic-import: EBbuUzYSewBk/component
+import { _useGlobalVariants } from "./plasmic"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/projectModule
 import { _useStyleTokens } from "./PlasmicStyleTokensProvider"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/styleTokensProvider
 
 import "@plasmicapp/react-web/lib/plasmic.css";
@@ -31,7 +64,7 @@ import "@plasmicapp/react-web/lib/plasmic.css";
 import "./plasmic_plasmic_kit_data_binding.css"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/projectcss
 import sty from "./PlasmicCopilotPromptImage.module.css"; // plasmic-import: MmbJYtYh-0Eh/css
 
-import CircleCloseIcon from "../plasmic_kit_design_system/icons/PlasmicIcon__CircleClose"; // plasmic-import: 5kR2BNf5c2/icon
+import TrashIcon from "../plasmic_kit/PlasmicIcon__Trash"; // plasmic-import: 7bxap5bzcUODa/icon
 import imageUYmVmRYjy from "./images/image.png"; // plasmic-import: UYmVmRYjy/picture
 
 createPlasmicElementProxy;
@@ -48,8 +81,11 @@ export const PlasmicCopilotPromptImage__ArgProps = new Array<ArgPropType>();
 
 export type PlasmicCopilotPromptImage__OverridesType = {
   root?: Flex__<"div">;
+  tooltip?: Flex__<typeof Tooltip>;
+  button?: Flex__<"button">;
   img?: Flex__<typeof PlasmicImg__>;
-  closeIconContainer?: Flex__<"div">;
+  deleteOverlay?: Flex__<"div">;
+  deleteBackground?: Flex__<"div">;
   svg?: Flex__<"svg">;
 };
 
@@ -80,7 +116,7 @@ function PlasmicCopilotPromptImage__RenderFunc(props: {
 
   const $props = {
     ...args,
-    ...variants,
+    ...variants
   };
 
   const $ctx = useDataEnv?.() || {};
@@ -88,8 +124,13 @@ function PlasmicCopilotPromptImage__RenderFunc(props: {
   const $refs = refsRef.current;
 
   const [isRootHover, triggerRootHoverProps] = useTrigger("useHover", {});
+  const [isRootFocusWithin, triggerRootFocusWithinProps] = useTrigger(
+    "useFocusedWithin",
+    {}
+  );
   const triggers = {
     hover_root: isRootHover,
+    focusWithin_root: isRootFocusWithin
   };
 
   const styleTokensClassNames = _useStyleTokens();
@@ -108,57 +149,104 @@ function PlasmicCopilotPromptImage__RenderFunc(props: {
         styleTokensClassNames,
         sty.root
       )}
-      data-plasmic-trigger-props={[triggerRootHoverProps]}
+      data-plasmic-trigger-props={[
+        triggerRootHoverProps,
+        triggerRootFocusWithinProps
+      ]}
     >
-      <PlasmicImg__
-        data-plasmic-name={"img"}
-        data-plasmic-override={overrides.img}
-        alt={""}
-        className={classNames(sty.img)}
-        displayHeight={"50px"}
-        displayMaxHeight={"none"}
-        displayMaxWidth={"100%"}
-        displayMinHeight={"0"}
-        displayMinWidth={"0"}
-        displayWidth={"50px"}
-        loading={"lazy"}
-        src={{
-          src: imageUYmVmRYjy,
-          fullWidth: 1,
-          fullHeight: 1,
-          aspectRatio: undefined,
-        }}
-      />
+      <Tooltip
+        data-plasmic-name={"tooltip"}
+        data-plasmic-override={overrides.tooltip}
+        className={classNames("__wab_instance")}
+        content={"Delete image"}
+        trigger={
+          <button
+            data-plasmic-name={"button"}
+            data-plasmic-override={overrides.button}
+            aria-label={"Delete image"}
+            className={classNames("all", "button", "button__w2GXN", sty.button)}
+            type={"button"}
+          >
+            <PlasmicImg__
+              data-plasmic-name={"img"}
+              data-plasmic-override={overrides.img}
+              alt={""}
+              className={classNames(sty.img)}
+              displayHeight={"50px"}
+              displayMaxHeight={"none"}
+              displayMaxWidth={"none"}
+              displayMinHeight={"0"}
+              displayMinWidth={"0"}
+              displayWidth={"50px"}
+              loading={"lazy"}
+              src={{
+                src: imageUYmVmRYjy,
+                fullWidth: 1,
+                fullHeight: 1,
+                aspectRatio: undefined
+              }}
+            />
 
-      <div
-        data-plasmic-name={"closeIconContainer"}
-        data-plasmic-override={overrides.closeIconContainer}
-        className={classNames("all", sty.closeIconContainer)}
-      >
-        <CircleCloseIcon
-          data-plasmic-name={"svg"}
-          data-plasmic-override={overrides.svg}
-          className={classNames("all", sty.svg)}
-          role={"img"}
-        />
-      </div>
+            <div
+              data-plasmic-name={"deleteOverlay"}
+              data-plasmic-override={overrides.deleteOverlay}
+              className={classNames("all", sty.deleteOverlay)}
+            >
+              <div
+                data-plasmic-name={"deleteBackground"}
+                data-plasmic-override={overrides.deleteBackground}
+                className={classNames("all", sty.deleteBackground)}
+              />
+
+              <TrashIcon
+                data-plasmic-name={"svg"}
+                data-plasmic-override={overrides.svg}
+                className={classNames("all", sty.svg)}
+                role={"img"}
+              />
+            </div>
+          </button>
+        }
+        triggerAction={"focus and hover"}
+      />
     </div>
   ) as React.ReactElement | null;
 }
 
 const PlasmicDescendants = {
-  root: ["root", "img", "closeIconContainer", "svg"],
+  root: [
+    "root",
+    "tooltip",
+    "button",
+    "img",
+    "deleteOverlay",
+    "deleteBackground",
+    "svg"
+  ],
+  tooltip: [
+    "tooltip",
+    "button",
+    "img",
+    "deleteOverlay",
+    "deleteBackground",
+    "svg"
+  ],
+  button: ["button", "img", "deleteOverlay", "deleteBackground", "svg"],
   img: ["img"],
-  closeIconContainer: ["closeIconContainer", "svg"],
-  svg: ["svg"],
+  deleteOverlay: ["deleteOverlay", "deleteBackground", "svg"],
+  deleteBackground: ["deleteBackground"],
+  svg: ["svg"]
 } as const;
 type NodeNameType = keyof typeof PlasmicDescendants;
 type DescendantsType<T extends NodeNameType> =
   (typeof PlasmicDescendants)[T][number];
 type NodeDefaultElementType = {
   root: "div";
+  tooltip: typeof Tooltip;
+  button: "button";
   img: typeof PlasmicImg__;
-  closeIconContainer: "div";
+  deleteOverlay: "div";
+  deleteBackground: "div";
   svg: "svg";
 };
 
@@ -173,8 +261,9 @@ type NodeComponentProps<T extends NodeNameType> =
     variants?: PlasmicCopilotPromptImage__VariantsArgs;
     args?: PlasmicCopilotPromptImage__ArgsType;
     overrides?: NodeOverridesType<T>;
-  } & // Specify variants directly as props
-  Omit<PlasmicCopilotPromptImage__VariantsArgs, ReservedPropsType> &
+  } &
+    // Specify variants directly as props
+    Omit<PlasmicCopilotPromptImage__VariantsArgs, ReservedPropsType> &
     // Specify args directly as props
     Omit<PlasmicCopilotPromptImage__ArgsType, ReservedPropsType> &
     // Specify overrides for each element directly as props
@@ -199,7 +288,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
           name: nodeName,
           descendantNames: PlasmicDescendants[nodeName],
           internalArgPropNames: PlasmicCopilotPromptImage__ArgProps,
-          internalVariantPropNames: PlasmicCopilotPromptImage__VariantProps,
+          internalVariantPropNames: PlasmicCopilotPromptImage__VariantProps
         }),
       [props, nodeName]
     );
@@ -207,7 +296,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
       variants,
       args,
       overrides,
-      forNode: nodeName,
+      forNode: nodeName
     });
   };
   if (nodeName === "root") {
@@ -223,13 +312,16 @@ export const PlasmicCopilotPromptImage = Object.assign(
   makeNodeComponent("root"),
   {
     // Helper components rendering sub-elements
+    tooltip: makeNodeComponent("tooltip"),
+    button: makeNodeComponent("button"),
     img: makeNodeComponent("img"),
-    closeIconContainer: makeNodeComponent("closeIconContainer"),
+    deleteOverlay: makeNodeComponent("deleteOverlay"),
+    deleteBackground: makeNodeComponent("deleteBackground"),
     svg: makeNodeComponent("svg"),
 
     // Metadata about props expected for PlasmicCopilotPromptImage
     internalVariantProps: PlasmicCopilotPromptImage__VariantProps,
-    internalArgProps: PlasmicCopilotPromptImage__ArgProps,
+    internalArgProps: PlasmicCopilotPromptImage__ArgProps
   }
 );
 

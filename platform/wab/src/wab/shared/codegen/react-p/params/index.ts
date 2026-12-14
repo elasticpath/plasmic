@@ -19,7 +19,7 @@ import {
   serializeVariantGroupMembersType,
   serializeVariantsArgsTypeContent,
 } from "@/wab/shared/codegen/variants";
-import { assert, withoutNils } from "@/wab/shared/common";
+import { assert, isNonNil } from "@/wab/shared/common";
 import {
   findVariantGroupForParam,
   getNonVariantParams,
@@ -34,7 +34,6 @@ import { ImageAssetType } from "@/wab/shared/core/image-asset-type";
 import { ParamExportType } from "@/wab/shared/core/lang";
 import { isOnChangeParam } from "@/wab/shared/core/states";
 import { makeStyleExprClassName } from "@/wab/shared/core/styles";
-import { DevFlagsType } from "@/wab/shared/devflags";
 import {
   LocalizableStringSource,
   makeLocalizationStringKey,
@@ -56,7 +55,7 @@ export function getExternalParams(ctx: SerializerBaseContext) {
   const vgParams = getGenableVariantParams(ctx);
   return [...argParams, ...vgParams].filter(
     (p) =>
-      ctx.exportOpts.forceAllProps || p.exportType === ParamExportType.External
+      ctx.exportOpts.forceAllProps || p.exportType === ParamExportType.External,
   );
 }
 
@@ -102,21 +101,21 @@ export function serializeVariantsArgsType(ctx: SerializerBaseContext) {
         .map(
           (vg) =>
             `${toVarName(
-              vg.param.variable.name
-            )}: ${serializeVariantGroupMembersType(vg)};`
+              vg.param.variable.name,
+            )}: ${serializeVariantGroupMembersType(vg)};`,
         )
         .join("\n")}
     };
     export type ${name} = ${serializeVariantsArgsTypeContent(vgs)};
     type VariantPropType = keyof ${name};
     export const ${makeVariantPropsName(
-      ctx.component
+      ctx.component,
     )} = new Array<VariantPropType>(${getParamNames(
-    ctx.component,
-    vgs.map((p) => p.param)
-  )
-    .map(jsLiteral)
-    .join()});
+      ctx.component,
+      vgs.map((p) => p.param),
+    )
+      .map(jsLiteral)
+      .join()});
   `;
 }
 
@@ -132,15 +131,14 @@ export function serializeParamsTypeContent(ctx: SerializerBaseContext) {
         `"${paramToVarName(ctx.component, p)}"?: ${serializeParamType(
           ctx.component,
           p,
-          ctx.projectFlags
-        )};`
+        )};`,
     )
     .join("\n");
 }
 
 export function getArgsTypeContent(ctx: SerializerBaseContext) {
   const paramsContent = serializeParamsTypeContent(ctx);
-  const argsTypeContent = withoutNils([paramsContent]).join("\n");
+  const argsTypeContent = [paramsContent].filter(isNonNil).join("\n");
 
   return `{${argsTypeContent}}`;
 }
@@ -148,18 +146,20 @@ export function getArgsTypeContent(ctx: SerializerBaseContext) {
 export function serializeArgsType(ctx: SerializerBaseContext) {
   const name = makeArgsTypeName(ctx.component);
 
-  const argPropTypes = withoutNils([
+  const argPropTypes = [
     ctx.exportOpts.shouldTransformWritableStates
       ? `"${makePlasmicIsPreviewRootComponent()}"`
       : null,
     ...getParamNames(ctx.component, getArgParams(ctx)).map(jsLiteral),
-  ]).join(", ");
+  ]
+    .filter(isNonNil)
+    .join(", ");
 
   return `
 export type ${name} = ${getArgsTypeContent(ctx)};
 type ArgPropType = keyof ${name};
 export const ${makeArgPropsName(
-    ctx.component
+    ctx.component,
   )} = new Array<ArgPropType>(${argPropTypes});
 `;
 }
@@ -167,23 +167,19 @@ export const ${makeArgPropsName(
 /**
  * Outputs the typescript type for the argument Param
  */
-export function serializeParamType(
-  component: Component,
-  param: Param,
-  projectFlags: DevFlagsType
-) {
+export function serializeParamType(component: Component, param: Param) {
   const variantGroup = findVariantGroupForParam(component, param);
   if (variantGroup) {
     // This param corresponds to a VariantGroup, so it's typed to the
     // VariantGroup's members
     return serializeVariantArgsGroupType(variantGroup);
-  } else if (isImageType(param.type) && projectFlags.usePlasmicImg) {
+  } else if (isImageType(param.type)) {
     return `React.ComponentProps<typeof PlasmicImg__>["src"]`;
   } else if (isKnownFunctionType(param.type)) {
     return `(${param.type.params
       .map(
         (arg) =>
-          `${toJsIdentifier(arg.argName)}: ${wabToTsType(arg.type, true)}`
+          `${toJsIdentifier(arg.argName)}: ${wabToTsType(arg.type, true)}`,
       )
       .join(", ")}) => void`;
   } else {
@@ -196,7 +192,7 @@ export function getGenableVariantGroups(ctx: SerializerBaseContext) {
     (vg) =>
       vg.variants.length > 0 &&
       (ctx.exportOpts.forceAllProps ||
-        vg.param.exportType !== ParamExportType.ToolsOnly)
+        vg.param.exportType !== ParamExportType.ToolsOnly),
   );
 }
 
@@ -208,7 +204,8 @@ export function getArgParams(ctx: SerializerBaseContext) {
   const params = getNonVariantParams(ctx.component);
   return params.filter(
     (p) =>
-      ctx.exportOpts.forceAllProps || p.exportType !== ParamExportType.ToolsOnly
+      ctx.exportOpts.forceAllProps ||
+      p.exportType !== ParamExportType.ToolsOnly,
   );
 }
 
@@ -219,12 +216,12 @@ export function serializeNonParamExpr(
     forCodeComponent: boolean;
     localizable: boolean;
     source: LocalizableStringSource;
-  }
+  },
 ) {
   const param = extractReferencedParam(ctx.component, expr);
   assert(
     !param,
-    "serializeExpr can not be used with exprs referencing component params"
+    "serializeExpr can not be used with exprs referencing component params",
   );
   if (
     isKnownImageAssetRef(expr) &&

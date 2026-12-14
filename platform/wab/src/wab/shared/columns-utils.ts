@@ -1,5 +1,6 @@
 import { RSH, readonlyRSH } from "@/wab/shared/RuleSetHelpers";
 import { VariantTplMgr } from "@/wab/shared/VariantTplMgr";
+import { VariantCombo } from "@/wab/shared/Variants";
 import { ensure } from "@/wab/shared/common";
 import { expandRuleSets } from "@/wab/shared/core/styles";
 import { TplColumnsTag } from "@/wab/shared/core/tpls";
@@ -10,10 +11,16 @@ import {
   TplTag,
   Variant,
 } from "@/wab/shared/model/classes";
+import { instFieldValues } from "@/wab/shared/model/model-meta";
 import { clamp, isEqual, isUndefined, range, sum } from "lodash";
 
 export const hasMaxWidthVariant = (variant: Variant): boolean => {
-  const spec = parseScreenSpec(ensure(variant.mediaQuery));
+  const spec = parseScreenSpec(
+    ensure(
+      variant.mediaQuery,
+      () => `Expected a media query for screen variant ${variant.uuid}`,
+    ),
+  );
   return !!spec.maxWidth;
 };
 
@@ -54,10 +61,14 @@ export const isReverseValue = (val: string) => val.endsWith("-reverse");
 
 export function isTplColumnsVariantReversed(
   tpl: TplColumnsTag,
-  variants: Variant[],
-  vtm: VariantTplMgr
+  variants: VariantCombo,
+  vtm: VariantTplMgr,
 ) {
-  const tplVs = ensure(vtm.ensureVariantSetting(tpl, variants));
+  const tplVs = ensure(
+    vtm.ensureVariantSetting(tpl, variants),
+    () =>
+      `Expected a variant setting to read the column direction of ${tpl.uuid}`,
+  );
   const rsh = RSH(tplVs.rs, tpl);
   const isReversed =
     isReverseValue(rsh.get("flex-direction")) ||
@@ -68,9 +79,9 @@ export function isTplColumnsVariantReversed(
 
 export function adjustVariantTplColumns(
   tpl: TplColumnsTag,
-  variants: Variant[],
+  variants: VariantCombo,
   newConfig: ColumnsConfigParams,
-  vtm: VariantTplMgr
+  vtm: VariantTplMgr,
 ) {
   const tplVs = vtm.ensureVariantSetting(tpl, variants);
 
@@ -101,9 +112,12 @@ export function adjustVariantTplColumns(
 export function updateCurrentTplColumns(
   tpl: TplColumnsTag,
   newConfig: Partial<ColumnsConfigParams>,
-  vtm: VariantTplMgr
+  vtm: VariantTplMgr,
 ) {
-  const currentConfig = ensure(vtm.effectiveVariantSetting(tpl).columnsConfig);
+  const currentConfig = ensure(
+    vtm.effectiveVariantSetting(tpl).columnsConfig,
+    () => `Expected a columns configuration when updating ${tpl.uuid}`,
+  );
   const variants = vtm.ensureCurrentVariantSetting(tpl).variants;
   adjustVariantTplColumns(
     tpl,
@@ -116,21 +130,21 @@ export function updateCurrentTplColumns(
         ? newConfig.breakUpRows
         : currentConfig.breakUpRows,
     },
-    vtm
+    vtm,
   );
 }
 
 export function calcMovedColSizes(
-  cols: number[],
+  cols: ReadonlyArray<number>,
   idx: number,
   delta: number,
-  fullWidth: number
+  fullWidth: number,
 ): number[] {
   const colSize = fullWidth / COL_NUMBER;
   const colDiff = clamp(
     Math.round(delta / colSize),
     -cols[idx] + 1,
-    cols[idx + 1] - 1
+    cols[idx + 1] - 1,
   );
   const newCols = [...cols];
   newCols[idx] += colDiff;
@@ -140,7 +154,7 @@ export function calcMovedColSizes(
 
 export function adjustAllTplColumnsSizes(
   tpl: TplColumnsTag,
-  vtm: VariantTplMgr
+  vtm: VariantTplMgr,
 ) {
   tpl.vsettings.forEach((vs) => {
     if (vs.columnsConfig) {
@@ -148,9 +162,9 @@ export function adjustAllTplColumnsSizes(
         tpl,
         vs.variants,
         {
-          ...vs.columnsConfig,
+          ...instFieldValues(vs.columnsConfig),
         },
-        vtm
+        vtm,
       );
     }
   });
@@ -158,7 +172,7 @@ export function adjustAllTplColumnsSizes(
 
 export function equalColumnDistribution(len: number) {
   return range(len).map(
-    (_, idx) => Math.floor(COL_NUMBER / len) + (idx < COL_NUMBER % len ? 1 : 0)
+    (_, idx) => Math.floor(COL_NUMBER / len) + (idx < COL_NUMBER % len ? 1 : 0),
   );
 }
 
@@ -166,27 +180,27 @@ export function equalColumnDistribution(len: number) {
 // else, we allocate the smallest size for new columns and try to maintain the proportion
 // between already existing cols
 export function redistributeColumns(
-  cols: number[],
+  cols: ReadonlyArray<number>,
   len: number,
-  opts: { forceEqual?: boolean } = {}
+  opts: { forceEqual?: boolean } = {},
 ) {
   if (isEqual(cols, equalColumnDistribution(cols.length)) || opts.forceEqual) {
     return equalColumnDistribution(len);
   } else {
     const newCols = range(len).map((_, idx) =>
-      idx < cols.length ? cols[idx] : 1
+      idx < cols.length ? cols[idx] : 1,
     );
     // We adjust the column sizes so that they are proportional and that the sum is smaller then COL_NUMBER
     const colsSum = sum(newCols);
     const proportionalCols = newCols.map((colSize) =>
-      Math.max(Math.floor(COL_NUMBER * (colSize / colsSum)), 1)
+      Math.max(Math.floor(COL_NUMBER * (colSize / colsSum)), 1),
     );
     // If there are missing cols, probably because it was not possible to redistribute properly to COL_NUMBER
     // just distribute the length to the first columns
     const proportionalSum = sum(proportionalCols);
     const missingCols = COL_NUMBER - proportionalSum;
     const redistributedCols = proportionalCols.map(
-      (colSize, idx) => colSize + (idx < missingCols ? 1 : 0)
+      (colSize, idx) => colSize + (idx < missingCols ? 1 : 0),
     );
     return redistributedCols;
   }
@@ -195,7 +209,7 @@ export function redistributeColumns(
 export function redistributeColumnsSizes(
   tpl: TplColumnsTag,
   vtm: VariantTplMgr,
-  opts: { forceEqual?: boolean } = {}
+  opts: { forceEqual?: boolean } = {},
 ) {
   tpl.vsettings.forEach((vs) => {
     if (vs.columnsConfig) {
@@ -209,17 +223,17 @@ export function redistributeColumnsSizes(
           : redistributeColumns(
               vs.columnsConfig.colsSizes,
               tpl.children.length,
-              opts
+              opts,
             );
 
       adjustVariantTplColumns(
         tpl,
         vs.variants,
         {
-          ...vs.columnsConfig,
+          ...instFieldValues(vs.columnsConfig),
           colsSizes: newCols,
         },
-        vtm
+        vtm,
       );
     }
   });

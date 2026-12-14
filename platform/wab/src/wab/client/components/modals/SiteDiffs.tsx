@@ -17,7 +17,7 @@ import TextInputIcon from "@/wab/client/plasmic/plasmic_kit_design_system/Plasmi
 import VariantIcon from "@/wab/client/plasmic/plasmic_kit_design_system/PlasmicIcon__Variant";
 import RocketsvgIcon from "@/wab/client/plasmic/plasmic_kit_icons/icons/PlasmicIcon__RocketSvg";
 import { MIXIN_CAP } from "@/wab/shared/Labels";
-import { ensure, withoutNils, xSetDefault } from "@/wab/shared/common";
+import { ensure, isNonNil, xSetDefault } from "@/wab/shared/common";
 import { SplitType } from "@/wab/shared/core/splits";
 import type {
   ChangeLogEntry,
@@ -40,12 +40,12 @@ export const SiteDiffs = observer(function SideDiffs(props: {
     xSetDefault(
       diffsByParent,
       diff.parentComponent === "global" ? "global" : diff.parentComponent.uuid,
-      () => []
+      () => [],
     ).push(diff);
     if (diff.parentComponent !== "global") {
       parentNameByUuid.set(
         diff.parentComponent.uuid,
-        diff.parentComponent.name
+        diff.parentComponent.name,
       );
     }
   }
@@ -64,7 +64,7 @@ export const SiteDiffs = observer(function SideDiffs(props: {
           }
           const [patches, others] = L.partition(
             subDiffs,
-            (d) => d.releaseType === "patch"
+            (d) => d.releaseType === "patch",
           );
           return (
             <li>
@@ -74,7 +74,7 @@ export const SiteDiffs = observer(function SideDiffs(props: {
                 <strong>
                   {ensure(
                     parentNameByUuid.get(parent),
-                    "Unexpected missing parent element in diffs"
+                    "Unexpected missing parent element in diffs",
                   )}
                 </strong>
               </div>
@@ -155,7 +155,7 @@ export const SplitStatusUpdateSection = observer(
   function SplitStatusUpdateSection(props: { diffs: ChangeLogEntry[] }) {
     const { diffs } = props;
     const splitStatusUpdate = diffs.filter(
-      (f) => f.description === "split-status-update"
+      (f) => f.description === "split-status-update",
     );
     return (
       <>
@@ -176,7 +176,7 @@ export const SplitStatusUpdateSection = observer(
         )}
       </>
     );
-  }
+  },
 );
 
 export const SplitStatusUpdateSummarySection = observer(
@@ -199,8 +199,8 @@ export const SplitStatusUpdateSummarySection = observer(
       }
     };
     const splitTypesChanged = uniq(
-      withoutNils(
-        diffs.map((f) => {
+      diffs
+        .map((f) => {
           if (
             f.description === "split-status-update" &&
             f.newValue?.type === "Split Status"
@@ -209,7 +209,7 @@ export const SplitStatusUpdateSummarySection = observer(
           }
           return null;
         })
-      )
+        .filter(isNonNil),
     ).sort();
     if (splitTypesChanged.length === 0) {
       return null;
@@ -221,14 +221,14 @@ export const SplitStatusUpdateSummarySection = observer(
             idx === splitTypesChanged.length - 2
               ? " and "
               : idx < splitTypesChanged.length - 2
-              ? ", "
-              : "";
+                ? ", "
+                : "";
           return `${val}${separator}`;
         })}{" "}
         content changed.
       </div>
     );
-  }
+  },
 );
 
 const ChangeSubSection = observer(function ChangeSubSection(props: {
@@ -243,7 +243,7 @@ const ChangeSubSection = observer(function ChangeSubSection(props: {
   const renameds = diffs.filter(
     (f) =>
       f.description === "renamed" &&
-      (!(f.newValue?.type === "Variant") || !f.newValue.isStandalone)
+      (!(f.newValue?.type === "Variant") || !f.newValue.isStandalone),
   );
   const updateds = diffs.filter((f) => f.description === "updated");
 
@@ -353,7 +353,7 @@ const ChangeRenamedEntity = observer(function ChangeRenamedEntity(props: {
   const { diff } = props;
   const entity = ensure(
     diff.oldValue,
-    "Unexpected rename diff element without oldValue"
+    "Unexpected rename diff element without oldValue",
   );
   if (entity) {
     return (
@@ -365,7 +365,7 @@ const ChangeRenamedEntity = observer(function ChangeRenamedEntity(props: {
           {
             ensure(
               diff.newValue,
-              "Unexpected Rename diff element without newValue"
+              "Unexpected Rename diff element without newValue",
             ).name
           }
           "

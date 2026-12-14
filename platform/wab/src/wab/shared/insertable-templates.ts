@@ -2,7 +2,7 @@ import { FrameViewMode, mkArenaFrame } from "@/wab/shared/Arenas";
 import { TplMgr } from "@/wab/shared/TplMgr";
 import { VariantCombo } from "@/wab/shared/Variants";
 import { siteToAllImageAssetsDict } from "@/wab/shared/cached-selectors";
-import { withoutNils } from "@/wab/shared/common";
+import { isNonNil } from "@/wab/shared/common";
 import { allComponentVariants } from "@/wab/shared/core/components";
 import { siteFinalStyleTokensAllDeps } from "@/wab/shared/core/site-style-tokens";
 import { allGlobalVariants } from "@/wab/shared/core/sites";
@@ -40,7 +40,7 @@ import { assertSiteInvariants } from "@/wab/shared/site-invariants";
 
 export function cloneInsertableTemplateArena(
   site: Site,
-  info: InsertableTemplateArenaExtraInfo
+  info: InsertableTemplateArenaExtraInfo,
 ) {
   const { arena } = info;
   const tplMgr = new TplMgr({ site });
@@ -54,7 +54,7 @@ export function cloneInsertableTemplateArena(
         ...info,
         component: c.container.component,
       },
-      undefined
+      undefined,
     );
 
     const newVariants = [
@@ -63,7 +63,8 @@ export function cloneInsertableTemplateArena(
     ];
 
     newFonts = new Set([...newFonts, ...seenFonts]);
-    newArena.children.push(
+    newArena.children = [
+      ...newArena.children,
       mkArenaFrame({
         site,
         name: c.name,
@@ -73,16 +74,14 @@ export function cloneInsertableTemplateArena(
         top: c.top ?? 0,
         left: c.left ?? 0,
         viewMode: FrameViewMode[c.viewMode],
-        targetVariants: withoutNils(
-          c.targetVariants.map((v) =>
-            newVariants.find((nv) => nv.name === v.name)
-          )
-        ),
+        targetVariants: c.targetVariants
+          .map((v) => newVariants.find((nv) => nv.name === v.name))
+          .filter(isNonNil),
         pinnedVariants: {},
         targetGlobalVariants: [],
         pinnedGlobalVariants: {},
-      })
-    );
+      }),
+    ];
   });
 
   return { arena: newArena, seenFonts: newFonts };
@@ -100,7 +99,7 @@ export function cloneInsertableTemplateComponent(
   site: Site,
   info: InsertableTemplateComponentExtraInfo,
   plumeSite: Site | undefined,
-  opts?: CloneOpts
+  opts?: CloneOpts,
 ) {
   const seenFonts = new Set<string>();
 
@@ -114,14 +113,14 @@ export function cloneInsertableTemplateComponent(
     targetTokens,
     info.resolution.token,
     info.screenVariant,
-    (font) => seenFonts.add(font)
+    (font) => seenFonts.add(font),
   );
 
   const componentImporter = mkInsertableComponentImporter(
     site,
     info,
     plumeSite,
-    tokenImporter
+    tokenImporter,
   );
 
   return {
@@ -133,11 +132,11 @@ export function cloneInsertableTemplateComponent(
 function getUnownedTreeCloneUtils(
   site: Site,
   info: InsertableTemplateComponentExtraInfo,
-  plumeSite: Site | undefined
+  plumeSite: Site | undefined,
 ) {
   const { getNewImageAsset, tplAssetFixer } = makeImageAssetFixer(
     site,
-    siteToAllImageAssetsDict(info.site)
+    siteToAllImageAssetsDict(info.site),
   );
 
   const sourceTokens = siteFinalStyleTokensAllDeps(info.site);
@@ -153,14 +152,14 @@ function getUnownedTreeCloneUtils(
     targetTokens,
     info.resolution.token,
     info.screenVariant,
-    (font) => seenFonts.add(font)
+    (font) => seenFonts.add(font),
   );
 
   const componentImporter = mkInsertableComponentImporter(
     site,
     info,
     plumeSite,
-    tokenImporter
+    tokenImporter,
   );
 
   const tplAnimationsFixer = makeTplAnimationsFixer(site);
@@ -185,7 +184,7 @@ export function cloneInsertableTemplate(
   info: InsertableTemplateComponentExtraInfo,
   targetBaseVariant: Variant,
   plumeSite: Site | undefined,
-  ownerComponent: Component
+  ownerComponent: Component,
 ) {
   const {
     component: sourceComp,
@@ -251,7 +250,7 @@ export function cloneInsertableTemplate(
       fixTextTplStyles: textTplStyleFixer,
       getNewImageAsset,
     },
-    getInvalidComponentNames(sourceComp, false)
+    getInvalidComponentNames(sourceComp, false),
   );
 
   // Import the remaining components that were not inlined.
@@ -259,7 +258,7 @@ export function cloneInsertableTemplate(
     ctx.targetSite,
     newTplTree,
     ownerComponent,
-    componentImporter
+    componentImporter,
   );
 
   assertValidInsertable(newTplTree, allowedComponentUuids);
@@ -276,8 +275,8 @@ export function cloneCopyState(
   adaptTplNodeForPaste: (
     tpl: TplNode,
     component: Component,
-    activeVariants: VariantCombo
-  ) => void
+    activeVariants: VariantCombo,
+  ) => void,
 ) {
   const {
     getNewImageAsset,
@@ -305,17 +304,17 @@ export function cloneCopyState(
   const reference = info.references[0];
 
   if (reference.type === "tpl-node") {
-    const activeVariants = withoutNils(
-      reference.activeVariantsUuids.map((uuid) => {
+    const activeVariants = reference.activeVariantsUuids
+      .map((uuid) => {
         const componentVariant = componentVariants.find(
-          (variant) => variant.uuid === uuid
+          (variant) => variant.uuid === uuid,
         );
         if (componentVariant) {
           return componentVariant;
         }
         return globalVariants.find((variant) => variant.uuid === uuid);
       })
-    );
+      .filter(isNonNil);
 
     const _tplTree = componentTpls.find((tpl) => tpl.uuid === reference.uuid);
 
@@ -346,7 +345,7 @@ export function cloneCopyState(
           fixTextTplStyles: textTplStyleFixer,
           getNewImageAsset,
         },
-        invalidNames
+        invalidNames,
       );
 
       // The order actually matters for importing components, the fixes in the tree assume
