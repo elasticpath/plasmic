@@ -132,7 +132,7 @@ export async function readMatchingPasswordProfileInfo(input: {
   realmId: string;
   memberId: string;
   passwordProfileId: string;
-}): Promise<{ id: string; username: string }> {
+}): Promise<{ id: string; username: string; relatedMemberId: string }> {
   const url =
     `${input.host}/v2/authentication-realms/${encodeURIComponent(
       input.realmId
@@ -173,7 +173,23 @@ export async function readMatchingPasswordProfileInfo(input: {
   if (!nonemptyString(record.id) || !nonemptyString(record.username)) {
     throw unavailable();
   }
-  return { id: record.id, username: record.username };
+  const relationships = isRecord(record.relationships)
+    ? record.relationships
+    : null;
+  const userAuthenticationInfo =
+    relationships && isRecord(relationships.user_authentication_info)
+      ? relationships.user_authentication_info
+      : null;
+  const related = userAuthenticationInfo && isRecord(userAuthenticationInfo.data)
+    ? userAuthenticationInfo.data
+    : null;
+  const relatedMemberId =
+    related && nonemptyString(related.id) ? related.id : "";
+  return {
+    id: record.id,
+    username: record.username,
+    relatedMemberId,
+  };
 }
 
 /**

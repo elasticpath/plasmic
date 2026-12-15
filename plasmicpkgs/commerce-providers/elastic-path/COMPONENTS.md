@@ -909,3 +909,56 @@ Example:
 2. EP Account Password Recovery Request Field.
 3. A native button whose click action is that provider's Submit action.
 4. Native text bound to `$ctx.accountPasswordRecoveryRequestFormData.error?.message`. Bind `$ctx.accountPasswordRecoveryRequestFormData.status` where the page should show `submitted`.
+
+---
+
+## 12. Account password reset
+
+These two components redeem a recovery code and set a new password. They do not sign the shopper in, and they do not replace an existing shopper session. The host delivers the recovery message and chooses the page URL. This package does not register a webhook.
+
+The recovery link is `https://<storefront>/reset-password#token=<encoded-otp>`. The shopper types their username. The code is the `token` fragment component. The provider reads it, keeps it for Submit, and removes only that component with `history.replaceState`. The path, query string, other fragment text such as `section`, and `history.state` stay. A later `#token=` on the same page replaces the captured code and does not redeem it. A non-empty Recovery Token prop is sent instead of the fragment. The fragment is still removed. Do not bind that prop to a query parameter.
+
+The browser calls `identity.resetPassword({ username, recoveryToken, newPassword })`, which posts to `/ep/account/password/recovery/reset`. The username is trimmed in the form and then sent as that trimmed string. The passwords are not trimmed. Confirmation is required and is not sent. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not signed in again.
+
+A code may already be spent when Elastic Path accepts the redemption, including when the password update then fails. `password_rejected` and the after-redemption `upstream_error` both say to request a new recovery link. `invalid_recovery` is the same result for a rejected code and a username that does not match the stored password-profile username.
+
+### EPAccountPasswordResetFormProvider
+
+**EP Account Password Reset Form Provider.** Registration name `plasmic-commerce-ep-account-password-reset-form-provider`. Required parent: `plasmic-commerce-ep-account-provider` (EP Account Provider). Do not put it inside an authenticated-only gate.
+
+**Props:**
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `children` | slot | username, new password, and confirm password | Fields, a native button, and native text. The provider does not add a layout |
+| `recoveryToken` | `string` | unset | Optional. A non-empty value is sent instead of the URL fragment. The fragment is still removed when it contains `token` |
+| `previewState` | `"auto" \| "idle" \| "submitting" \| "submitted" \| "error" \| "invalid" \| "confirmMismatch" \| "invalidRecovery"` | `"auto"` | Studio only. Published pages ignore it |
+
+**DataProviders:**
+
+- `accountPasswordResetFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The username, passwords, and recovery code are not in this object.
+
+**Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, and it does nothing while a reset is already in progress. It also does nothing again after success for the same code, including an explicit Recovery Token. A new `#token=` after success starts another password reset and still waits for Submit. An empty field publishes `invalid_input` and does not call. A confirmation mismatch publishes `confirm_mismatch` and does not call. A missing code publishes `invalid_recovery` and does not call. Success clears the two password fields and sets `submitted`.
+
+**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` and the message that asks for a new recovery link. `invalid` publishes the empty-field messages. `confirmMismatch` publishes `confirm_mismatch` / `Passwords do not match.` `invalidRecovery` publishes `invalid_recovery` / `This recovery link is invalid or has expired.` Studio Canvas, including interactive Canvas, does not call `identity.resetPassword()` and does not read or remove the fragment. Studio Live Preview and hosted runtime pages can redeem a real code and change a password.
+
+### EPAccountPasswordResetField
+
+**EP Account Password Reset Field.** Registration name `plasmic-commerce-ep-account-password-reset-field`. Required parent: `plasmic-commerce-ep-account-password-reset-form-provider`.
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `name` | `"username" \| "newPassword" \| "confirmPassword"` | `"username"` | Which value this input edits |
+| `label` | `string` | Username, New password, or Confirm password | Optional label |
+| `inputType` | `"text" \| "email"` | `"text"` | Username only. Email changes that input and its autocomplete. Password fields stay password inputs |
+
+Password fields use autocomplete `new-password`. The username uses `username`, or `email` when Input Type is email. The field is read-only in the Studio canvas and while `status` is `submitting`. It does not publish its value.
+
+Example, on the host's reset page, outside an authenticated gate:
+
+1. EP Account Password Reset Form Provider, inside EP Account Provider.
+2. Three fields, named `username`, `newPassword`, and `confirmPassword`.
+3. A native button whose click action is that provider's Submit action.
+4. Native text bound to `$ctx.accountPasswordResetFormData.error?.message`. Bind `$ctx.accountPasswordResetFormData.status` where the page should show `submitted`.
+
+The host's recovery message links to this page with the OTP in the fragment. This package does not send that message.

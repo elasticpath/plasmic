@@ -233,6 +233,42 @@ identity.requestPasswordRecovery({
   token: "secret",
 });
 
+identity.resetPassword({
+  username: "buyer",
+  recoveryToken: "otp",
+  newPassword: "new-secret",
+});
+// @ts-expect-error all three values are required
+identity.resetPassword({ username: "buyer", recoveryToken: "otp" });
+identity.resetPassword({
+  username: "buyer",
+  recoveryToken: "otp",
+  newPassword: "new-secret",
+  // @ts-expect-error confirmation is checked in the browser and is not sent
+  confirmPassword: "new-secret",
+});
+identity.resetPassword({
+  username: "buyer",
+  recoveryToken: "otp",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the member
+  memberId: "member-1",
+});
+identity.resetPassword({
+  username: "buyer",
+  recoveryToken: "otp",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the password profile
+  passwordProfileId: "profile-1",
+});
+identity.resetPassword({
+  username: "buyer",
+  recoveryToken: "otp",
+  newPassword: "new-secret",
+  // @ts-expect-error the server chooses the realm
+  realmId: "realm-1",
+});
+
 // Deselecting is passing null, not omitting the field.
 identity.selectAccount({ accountId: "acct-1" });
 identity.selectAccount({ accountId: null });

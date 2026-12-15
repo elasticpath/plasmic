@@ -71,6 +71,21 @@ export interface EpAccountRequestPasswordRecoveryRequest {
 /** Success carries no fields. The shopper session is unchanged. */
 export type EpAccountRequestPasswordRecoveryResult = Record<string, never>;
 
+/**
+ * A password reset. The three values are sent as supplied. This operation
+ * does not trim them. Confirmation is checked by the form and is not sent.
+ * The server derives the realm, password profile, member, and password-profile
+ * record. It does not sign the shopper in.
+ */
+export interface EpAccountResetPasswordRequest {
+  username: string;
+  recoveryToken: string;
+  newPassword: string;
+}
+
+/** Success carries no fields. The shopper session is unchanged. */
+export type EpAccountResetPasswordResult = Record<string, never>;
+
 /** One saved address of the selected organisation. */
 export interface EpAccountAddress {
   id: string;
@@ -333,6 +348,10 @@ export interface EpIdentityOperations {
     request: EpAccountRequestPasswordRecoveryRequest;
     response: EpAccountRequestPasswordRecoveryResult;
   };
+  resetPassword: {
+    request: EpAccountResetPasswordRequest;
+    response: EpAccountResetPasswordResult;
+  };
 }
 
 export type EpIdentityOperationName = keyof EpIdentityOperations;
@@ -379,6 +398,10 @@ export const EP_IDENTITY_ROUTES: {
   changePassword: { path: "/ep/account/password/change", method: "POST" },
   requestPasswordRecovery: {
     path: "/ep/account/password/recovery/request",
+    method: "POST",
+  },
+  resetPassword: {
+    path: "/ep/account/password/recovery/reset",
     method: "POST",
   },
 };

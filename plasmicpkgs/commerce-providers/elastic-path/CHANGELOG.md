@@ -192,6 +192,27 @@ removed component or a removed published prop. All are empty instead.
 
 ### Added
 
+`identity.resetPassword({ username, recoveryToken, newPassword })` and
+`POST /ep/account/password/recovery/reset` redeem a recovery one-time
+password and set a new password-profile password. The shopper session is
+required. An account member is not. The server uses the configured password
+profile, redeems the code with Elastic Path passwordless authentication, and
+updates the password only after the stored username matches. The
+account-management token from redemption is not written onto the shopper
+session. Success is `{}`. The shopper is not signed in. A redemption HTTP
+201 may already have consumed the code, including when the later password
+update fails; those failures say to request a new recovery link. A 201 with
+no usable account-management token asks the shopper to contact the store.
+That result has not been verified on a live store. Redemption HTTP 401 and
+403 are `upstream_error`. OTP replay and expiry were not independently
+verified. This package does not rate-limit the route. The host limits
+requests per verified client IP, and per username or recovery attempt.
+Studio components are **EP Account Password Reset Form Provider** and **EP
+Account Password Reset Field**. The provider reads the code from `#token=`,
+including a later fragment on the same page, and removes only that
+component. Submit does not run again after success until a new code is
+available. Studio Canvas does not redeem a code. Studio Live Preview can.
+
 `identity.requestPasswordRecovery({ username })` and
 `POST /ep/account/password/recovery/request` ask Elastic Path to start
 password recovery for that username. The shopper session is required. An

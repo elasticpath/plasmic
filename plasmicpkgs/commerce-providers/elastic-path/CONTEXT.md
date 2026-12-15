@@ -190,7 +190,31 @@ become a fixed `upstream_error`, not that confirmation. The integration store
 verified for this feature returned 202 for both a known and a nonexistent
 username. Other stores are not guaranteed to do the same. It does not redeem
 the code or change the password. The host delivers the recovery message.
-_Avoid_: password change, reset password, webhook
+Setting that new password is a password reset.
+_Avoid_: password change, password reset, webhook
+
+**Password reset**:
+A shopper redeeming a recovery one-time password and setting a new
+password-profile password.
+`identity.resetPassword({ username, recoveryToken, newPassword })` posts
+those three nonempty, untrimmed strings to
+`/ep/account/password/recovery/reset`. The shopper session is required. An
+account member is not. The server chooses the realm and password profile,
+checks the same profile rules as a password recovery request, and redeems
+the code with Elastic Path passwordless authentication. The member id is
+`meta.account_member_id` on that response. The account-management token in
+that response is used to read the password-profile record and update the
+password, then dropped. It is not written onto the shopper session. The
+stored username must equal the submitted username. A mismatch is the same
+public `invalid_recovery` result as an invalid code. Redemption HTTP 401
+and 403 are `upstream_error`, not that result. Success is `{}`. The shopper
+is not signed in. A redemption HTTP 201 may already have consumed the code,
+including when the password update then fails. A 201 with no usable
+account-management token does not change the password and asks the shopper
+to contact the store. Another recovery link does not add an organisation.
+That case has not been verified on a live store. This package does not
+rate-limit the route.
+_Avoid_: password change, password recovery request, webhook
 
 **Selected account**:
 The organisation the account member is currently acting for, chosen from the
