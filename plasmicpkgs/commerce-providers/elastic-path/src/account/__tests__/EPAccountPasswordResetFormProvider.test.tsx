@@ -25,7 +25,7 @@ jest.mock("@plasmicapp/host/registerComponent", () => {
   return fn;
 });
 
-import React from "react";
+import React, { useEffect } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 const {
@@ -33,6 +33,7 @@ const {
   epAccountPasswordResetFormProviderMeta,
   recoveryTokenFromHash,
   locationWithoutRecoveryToken,
+  historyStateForFragmentReplace,
 } = require("../EPAccountPasswordResetFormProvider");
 const {
   EPAccountPasswordResetField,
@@ -139,6 +140,76 @@ function Form({
       <EPAccountPasswordResetField name="confirmPassword" />
     </EPAccountPasswordResetFormProvider>
   );
+}
+
+function installRouterHistory(otp: string, tree: { segment: string }) {
+  window.history.replaceState(
+    {
+      __NA: true,
+      _N: true,
+      cart: "kept",
+      __PRIVATE_NEXTJS_INTERNALS_TREE: tree,
+    },
+    "",
+    `/reset-password?from=email#token=${encodeURIComponent(otp)}&section`
+  );
+  return {
+    canonical:
+      window.location.pathname + window.location.search + window.location.hash,
+    passedMarker: [] as boolean[],
+  };
+}
+
+function installNextHistoryPatch(record: {
+  canonical: string;
+  passedMarker: boolean[];
+}) {
+  const original = window.history.replaceState.bind(window.history);
+  window.history.replaceState = ((
+    data: { __NA?: unknown; _N?: unknown } | null,
+    unused: string,
+    url?: string | URL | null
+  ) => {
+    record.passedMarker.push(Boolean(data && (data.__NA || data._N)));
+    if (data?.__NA || data?._N) {
+      return original(data, unused, url);
+    }
+    const current = window.history.state as {
+      __NA?: unknown;
+      __PRIVATE_NEXTJS_INTERNALS_TREE?: unknown;
+    } | null;
+    const next = data != null && typeof data === "object" ? { ...data } : {};
+    if (current?.__NA) next.__NA = current.__NA;
+    if (current?.__PRIVATE_NEXTJS_INTERNALS_TREE) {
+      next.__PRIVATE_NEXTJS_INTERNALS_TREE =
+        current.__PRIVATE_NEXTJS_INTERNALS_TREE;
+    }
+    if (url) record.canonical = String(url);
+    return original(next, unused, url);
+  }) as History["replaceState"];
+  return () => {
+    window.history.replaceState = original;
+  };
+}
+
+function refreshRouter(
+  record: { canonical: string },
+  tree: { segment: string }
+) {
+  window.history.replaceState(
+    {
+      ...(window.history.state ?? {}),
+      __NA: true,
+      __PRIVATE_NEXTJS_INTERNALS_TREE: tree,
+    },
+    "",
+    record.canonical
+  );
+}
+
+function popstateWouldReload(): boolean {
+  const state = window.history.state as { __NA?: unknown } | null;
+  return !state?.__NA;
 }
 
 function fill() {
@@ -462,6 +533,172 @@ describe("EP Account Password Reset form", () => {
     expect(JSON.parse(fetchMock.resetCalls()[1].init.body as string).recoveryToken).toBe(
       next
     );
+  });
+
+  it("omits the Next.js history marker so a router refresh does not restore the fragment", async () => {
+    const otp = "synthetic-fragment-token";
+    const tree = { segment: "reset" };
+    const record = installRouterHistory(otp, tree);
+    const formRef = React.createRef<ResetActions>();
+    const restore = installNextHistoryPatch(record);
+    try {
+      render(<Form formRef={formRef} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(historyStateForFragmentReplace({
+        __NA: true,
+        _N: true,
+        cart: "kept",
+      })).toEqual({ cart: "kept" });
+      // The patch is already installed, so the first call keeps the marker and
+      // only the follow-up lets the patch record the stripped URL.
+      expect(record.passedMarker[0]).toBe(true);
+      expect(record.passedMarker).toContain(false);
+      expect(window.location.pathname).toBe("/reset-password");
+      expect(window.location.search).toBe("?from=email");
+      expect(window.location.hash).toBe("#section");
+      expect(record.canonical).toBe("/reset-password?from=email#section");
+      expect(document.body.textContent).not.toContain(otp);
+      expect(window.history.state).toMatchObject({
+        __NA: true,
+        cart: "kept",
+        __PRIVATE_NEXTJS_INTERNALS_TREE: tree,
+      });
+      refreshRouter(record, tree);
+      expect(window.location.hash).toBe("#section");
+      expect(window.location.search).toBe("?from=email");
+      expect(window.history.state).toMatchObject({
+        cart: "kept",
+        __NA: true,
+        __PRIVATE_NEXTJS_INTERNALS_TREE: tree,
+      });
+      expect(popstateWouldReload()).toBe(false);
+      expect(String(window.location.href)).not.toContain(otp);
+    } finally {
+      restore();
+    }
+  });
+
+  it("syncs the stripped URL after the history patch is installed", async () => {
+    const otp = "synthetic-test-token";
+    const tree = { segment: "reset" };
+    const record = installRouterHistory(otp, tree);
+    const seenDuringParentEffect: {
+      hash: string;
+      marker: unknown;
+      canonicalHasToken: boolean;
+    } = { hash: "", marker: undefined, canonicalHasToken: false };
+    let restore = () => {};
+    function InstallPatchAfterChildEffect() {
+      useEffect(() => {
+        seenDuringParentEffect.hash = window.location.hash;
+        seenDuringParentEffect.marker = window.history.state?.__NA;
+        seenDuringParentEffect.canonicalHasToken = record.canonical.includes(otp);
+        restore = installNextHistoryPatch(record);
+      });
+      return <Form />;
+    }
+    try {
+      render(<InstallPatchAfterChildEffect />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(seenDuringParentEffect.hash).toBe("#section");
+      expect(seenDuringParentEffect.marker).toBe(true);
+      expect(seenDuringParentEffect.canonicalHasToken).toBe(true);
+      expect(record.passedMarker).toEqual([false]);
+      expect(record.canonical).toBe("/reset-password?from=email#section");
+      expect(window.location.hash).toBe("#section");
+      expect(window.history.state).toMatchObject({
+        __NA: true,
+        cart: "kept",
+        __PRIVATE_NEXTJS_INTERNALS_TREE: tree,
+      });
+      refreshRouter(record, tree);
+      expect(window.location.hash).toBe("#section");
+      expect(window.location.search).toBe("?from=email");
+      expect(popstateWouldReload()).toBe(false);
+      expect(String(window.location.href)).not.toContain(otp);
+      expect(document.body.textContent).not.toContain(otp);
+    } finally {
+      restore();
+    }
+  });
+
+  it("does not rewrite history after unmount", async () => {
+    const otp = "synthetic-test-token";
+    const tree = { segment: "reset" };
+    const record = installRouterHistory(otp, tree);
+    const queued: Array<() => void> = [];
+    const originalQueue = global.queueMicrotask;
+    global.queueMicrotask = ((callback: () => void) => {
+      queued.push(callback);
+    }) as typeof queueMicrotask;
+    const formRef = React.createRef<ResetActions>();
+    try {
+      const view = render(<Form formRef={formRef} />);
+      expect(window.location.hash).toBe("#section");
+      expect(window.history.state).toMatchObject({ __NA: true, cart: "kept" });
+      view.unmount();
+      const restore = installNextHistoryPatch(record);
+      queued.forEach((callback) => callback());
+      restore();
+      expect(record.passedMarker).toEqual([]);
+      expect(record.canonical).toContain(otp);
+      expect(window.location.hash).toBe("#section");
+      expect(window.history.state).toMatchObject({ __NA: true, cart: "kept" });
+    } finally {
+      global.queueMicrotask = originalQueue;
+    }
+  });
+
+  it("keeps a fragment token that arrives while a reset is in flight", async () => {
+    const first = "synthetic-token-a";
+    const second = "synthetic-token-b";
+    window.history.replaceState(
+      null,
+      "",
+      `/reset-password#token=${encodeURIComponent(first)}&section`
+    );
+    const fetchMock = installFetch({ hang: true, status: 200, body: {} });
+    const formRef = React.createRef<ResetActions>();
+    render(<Form formRef={formRef} />);
+    fill();
+    let pending: Promise<void> = Promise.resolve();
+    await act(async () => {
+      pending = formRef.current!.submit();
+    });
+    expect(publishedForm().status).toBe("submitting");
+    await act(async () => {
+      window.history.pushState(
+        null,
+        "",
+        `/reset-password#token=${encodeURIComponent(second)}&section`
+      );
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(window.location.hash).toBe("#section");
+    expect(fetchMock.resetCalls()).toHaveLength(1);
+    await act(async () => {
+      fetchMock.release();
+      await pending;
+    });
+    expect(publishedForm().status).toBe("idle");
+    expect(publishedForm().error).toBeNull();
+    expect(
+      JSON.parse(fetchMock.resetCalls()[0].init.body as string).recoveryToken
+    ).toBe(first);
+    fill();
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.resetCalls()).toHaveLength(2);
+    expect(
+      JSON.parse(fetchMock.resetCalls()[1].init.body as string).recoveryToken
+    ).toBe(second);
+    expect(document.body.textContent).not.toContain(first);
+    expect(document.body.textContent).not.toContain(second);
   });
 
   it("does not redeem an explicit token again after success", async () => {

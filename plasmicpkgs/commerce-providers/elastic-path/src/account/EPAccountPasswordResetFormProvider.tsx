@@ -4,8 +4,12 @@
  * Owns the username and the two password fields. The recovery code comes from
  * the URL fragment `#token=`, or from the `recoveryToken` prop when that prop
  * is a non-empty string. The fragment is removed with `history.replaceState`
- * after the value is kept for this form. Confirmation is checked here and is
- * not sent. The shopper session is left as it was.
+ * after the value is kept for this form. That first call keeps the current
+ * history entry, including App Router markers, so the token leaves the address
+ * bar without breaking back navigation. When those markers are present, a
+ * later call runs only after the router's own history patch is installed and
+ * leaves the markers off, so the router records the stripped URL. Confirmation
+ * is checked here and is not sent. The shopper session is left as it was.
  */
 
 import { DataProvider, usePlasmicCanvasContext } from "@plasmicapp/host";
@@ -17,6 +21,7 @@ import React, {
   useContext,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -165,6 +170,37 @@ export function recoveryTokenFromHash(hash: string): string | null {
   return null;
 }
 
+const ROUTER_HISTORY_MARKERS = ["__NA", "_N"] as const;
+
+export function historyStateForFragmentReplace(state: unknown): unknown {
+  if (state == null || typeof state !== "object" || Array.isArray(state)) {
+    return state ?? null;
+  }
+  const next: Record<string, unknown> = { ...(state as Record<string, unknown>) };
+  for (const marker of ROUTER_HISTORY_MARKERS) {
+    delete next[marker];
+  }
+  return next;
+}
+
+function stateHasRouterMarker(state: unknown): boolean {
+  if (state == null || typeof state !== "object" || Array.isArray(state)) {
+    return false;
+  }
+  return ROUTER_HISTORY_MARKERS.some((marker) =>
+    Object.prototype.hasOwnProperty.call(state, marker)
+  );
+}
+
+/** Next assigns its own replaceState onto the history instance. */
+function historyApiIsPatched(): boolean {
+  return window.history.replaceState !== History.prototype.replaceState;
+}
+
+function visibleLocation(): string {
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
+}
+
 /**
  * Drops every `token` component and leaves the other fragment text in order.
  */
@@ -195,6 +231,8 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
   const mountedRef = useRef(true);
   const fragmentTokenRef = useRef<string | null>(null);
   const succeededTokenRef = useRef<string | null>(null);
+  const pendingRouterSyncRef = useRef<string | null>(null);
+  const routerSyncGenerationRef = useRef(0);
   const statusRef = useRef(status);
   const errorRef = useRef(error);
   statusRef.current = status;
@@ -207,40 +245,107 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
     };
   }, []);
 
+  const applyFragment = useCallback(() => {
+    const captured = recoveryTokenFromHash(window.location.hash);
+    if (!captured) return;
+    const previous = fragmentTokenRef.current;
+    fragmentTokenRef.current = captured;
+    const next = locationWithoutRecoveryToken(window.location.href);
+    const state = window.history.state;
+    // Keep the current entry. Passing a router marker through makes Next's
+    // patched replaceState write the URL and skip its canonical-URL update.
+    // Omitting the marker before that patch exists drops the marker on the
+    // native call. The follow-up below syncs the canonical URL once the patch
+    // is installed.
+    window.history.replaceState(state, "", next);
+    pendingRouterSyncRef.current = stateHasRouterMarker(state) ? next : null;
+    if (captured === previous || submittingRef.current) return;
+    const explicit =
+      typeof recoveryToken === "string" && recoveryToken.length > 0
+        ? recoveryToken
+        : null;
+    const active = explicit ?? captured;
+    if (succeededTokenRef.current && active === succeededTokenRef.current) {
+      return;
+    }
+    if (statusRef.current !== "idle" || errorRef.current) {
+      statusRef.current = "idle";
+      errorRef.current = null;
+      setStatus("idle");
+      setError(null);
+    }
+  }, [recoveryToken]);
+
+  const syncStrippedUrl = useCallback(() => {
+    const next = pendingRouterSyncRef.current;
+    if (!next || !mountedRef.current || !historyApiIsPatched()) return;
+    if (visibleLocation() !== next) {
+      pendingRouterSyncRef.current = null;
+      return;
+    }
+    pendingRouterSyncRef.current = null;
+    window.history.replaceState(
+      historyStateForFragmentReplace(window.history.state),
+      "",
+      next
+    );
+  }, []);
+
+  const scheduleRouterSync = useCallback(() => {
+    const generation = ++routerSyncGenerationRef.current;
+    queueMicrotask(() => {
+      if (routerSyncGenerationRef.current !== generation) return;
+      syncStrippedUrl();
+    });
+  }, [syncStrippedUrl]);
+
+  // HistoryUpdater writes the canonical URL (still including the token) in an
+  // insertion effect, before this layout effect and before paint. Strip the
+  // visible token here. The router's replaceState patch is installed in a
+  // parent effect, which has not run yet.
+  useLayoutEffect(() => {
+    if (inEditor || typeof window === "undefined") return;
+    applyFragment();
+  }, [inEditor, applyFragment]);
+
   useEffect(() => {
     if (inEditor || typeof window === "undefined") return;
-    const applyFragment = () => {
-      const captured = recoveryTokenFromHash(window.location.hash);
-      if (!captured) return;
-      const previous = fragmentTokenRef.current;
-      fragmentTokenRef.current = captured;
-      const next = locationWithoutRecoveryToken(window.location.href);
-      window.history.replaceState(window.history.state, "", next);
-      if (captured === previous || submittingRef.current) return;
-      const explicit =
-        typeof recoveryToken === "string" && recoveryToken.length > 0
-          ? recoveryToken
-          : null;
-      const active = explicit ?? captured;
-      if (succeededTokenRef.current && active === succeededTokenRef.current) {
-        return;
-      }
-      if (statusRef.current !== "idle" || errorRef.current) {
-        statusRef.current = "idle";
-        errorRef.current = null;
-        setStatus("idle");
-        setError(null);
-      }
-    };
     applyFragment();
-    window.addEventListener("hashchange", applyFragment);
-    return () => window.removeEventListener("hashchange", applyFragment);
-  }, [inEditor, recoveryToken]);
+    // Queued from this child effect, so the callback runs after the parent
+    // effect that installs the history patch.
+    scheduleRouterSync();
+    const onHashChange = () => {
+      applyFragment();
+      scheduleRouterSync();
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => {
+      routerSyncGenerationRef.current += 1;
+      window.removeEventListener("hashchange", onHashChange);
+    };
+  }, [inEditor, applyFragment, scheduleRouterSync]);
 
   const setField = useCallback((name: PasswordResetFieldName, value: string) => {
     setValues((prev) => ({ ...prev, [name]: value }));
     setErrors((prev) => (prev[name] ? { ...prev, [name]: null } : prev));
   }, []);
+
+  const activeRecoveryToken = useCallback(() => {
+    const explicit =
+      typeof recoveryToken === "string" && recoveryToken.length > 0
+        ? recoveryToken
+        : null;
+    return explicit ?? fragmentTokenRef.current;
+  }, [recoveryToken]);
+
+  const fragmentWasReplaced = useCallback(
+    (requestToken: string) => {
+      if (fragmentTokenRef.current === requestToken) return false;
+      const nextToken = activeRecoveryToken();
+      return nextToken != null && nextToken !== requestToken;
+    },
+    [activeRecoveryToken]
+  );
 
   const submit = useCallback(async () => {
     if (inEditor) return;
@@ -310,6 +415,14 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
       });
     } catch (err) {
       if (!mountedRef.current) return;
+      if (fragmentWasReplaced(token)) {
+        statusRef.current = "idle";
+        errorRef.current = null;
+        setStatus("idle");
+        setError(null);
+        submittingRef.current = false;
+        return;
+      }
       const next = failure(err);
       statusRef.current = "error";
       errorRef.current = next;
@@ -323,19 +436,29 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
     }
     if (!mountedRef.current) return;
     succeededTokenRef.current = token;
-    fragmentTokenRef.current = null;
+    const replaced = fragmentWasReplaced(token);
+    if (fragmentTokenRef.current === token) {
+      fragmentTokenRef.current = null;
+    }
     setValues((prev) => ({
       ...prev,
       newPassword: "",
       confirmPassword: "",
     }));
     setErrors(EMPTY_ERRORS);
-    statusRef.current = "submitted";
-    errorRef.current = null;
-    setStatus("submitted");
-    setError(null);
+    if (replaced) {
+      statusRef.current = "idle";
+      errorRef.current = null;
+      setStatus("idle");
+      setError(null);
+    } else {
+      statusRef.current = "submitted";
+      errorRef.current = null;
+      setStatus("submitted");
+      setError(null);
+    }
     submittingRef.current = false;
-  }, [inEditor, values, identity, recoveryToken]);
+  }, [inEditor, values, identity, recoveryToken, fragmentWasReplaced]);
 
   useImperativeHandle(ref, () => ({ submit }), [submit]);
 

@@ -210,8 +210,12 @@ requests per verified client IP, and per username or recovery attempt.
 Studio components are **EP Account Password Reset Form Provider** and **EP
 Account Password Reset Field**. The provider reads the code from `#token=`,
 including a later fragment on the same page, and removes only that
-component. Submit does not run again after success until a new code is
-available. Studio Canvas does not redeem a code. Studio Live Preview can.
+component. The address bar is cleared with the current history entry. The
+App Router records that stripped URL only after its history patch is
+installed, so a refresh does not restore the code and back navigation keeps
+the router's history marker. Submit does not run again after success until a
+new code is available. Studio Canvas does not redeem a code. Studio Live
+Preview can.
 
 `identity.requestPasswordRecovery({ username })` and
 `POST /ep/account/password/recovery/request` ask Elastic Path to start
