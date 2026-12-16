@@ -217,6 +217,21 @@ describe("EP Fork Integrity", () => {
     });
   });
 
+  // Upstream's nx.json carries the token for their Nx Cloud workspace. An
+  // upstream merge that touches the file can bring it back.
+  describe("builds stay off upstream's Nx Cloud", () => {
+    it("nx.json has no Nx Cloud credentials", () => {
+      const nx = readJson("nx.json");
+      expect(nx.nxCloudAccessToken).toBeUndefined();
+      expect(nx.nxCloudId).toBeUndefined();
+      expect(nx.neverConnectToCloud).toBe(true);
+    });
+
+    it("no nx-cloud.env file supplies a token", () => {
+      expect(fileExists("nx-cloud.env")).toBe(false);
+    });
+  });
+
   describe("EP rate limiting", () => {
     it("ep-rate-limit module and tests exist", () => {
       expect(fileExists("platform/wab/src/wab/server/ep-rate-limit.ts")).toBe(
