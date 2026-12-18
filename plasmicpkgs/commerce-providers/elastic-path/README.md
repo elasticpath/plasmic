@@ -771,8 +771,8 @@ usernames, or tokens:
 - `upstream_error` (502) — any other failure, including a verification
   response other than HTTP 400 or a matching 201.
 
-This is for password-profile accounts only. Password recovery is a separate
-route, and reset is not part of either. Serve the route over HTTPS.
+This is for password-profile accounts only. Password recovery and password
+reset are separate routes. Serve the route over HTTPS.
 Rate-limit current-password verification at the gateway. This package does
 not rate-limit it, and better-auth's production request limit is not a
 substitute.
@@ -829,6 +829,139 @@ request limit is not a substitute. The host does, in two places:
 - Per username, in the host's route handler. When that limit refuses a
   username, respond with the same public HTTP 200 `{}` confirmation. A
   different status or body can show whether the username was accepted.
+
+`POST /ep/account/password/recovery/reset` takes
+`{ username, recoveryToken, newPassword }`. Each must be a non-empty string.
+The route does not trim them. Any other field, including a confirmation, is
+`invalid_input`. The route needs the shopper session from `/ep/anonymous` or
+a later sign-in. It does not need a signed-in account member. A signed-in
+session is left as it was: this route does not sign the shopper in, select
+an organisation, or replace an account-management token the session already
+holds.
+
+The server reads the authentication realm and the configured password
+profile, then applies the same `username_format` and
+`enable_one_time_password_token` checks as the recovery request. It redeems
+the recovery one-time password with `POST /v2/account-members/tokens`, authentication mechanism
+`passwordless`, the configured password profile, the submitted username, and
+`one_time_password_token`. The browser cannot choose the realm, the profile,
+or the member.
+
+HTTP 201 is a successful redemption. The member id is
+`meta.account_member_id`. The first account-management token in `data` is
+kept only for the following two calls, then dropped. A member of several
+organisations can be reset: one of those tokens authorizes the password
+write, and no organisation is selected for the shopper. A 201 that names a
+member but no usable token, including a member of no organisation, does not
+change the password. That case is `password_profile_unavailable` and the
+message asks the shopper to contact the store. It does not ask for another
+recovery link, because another recovery one-time password does not add an organisation. The recovery one-time password
+may already have been consumed. This no-organisation result has not been
+verified on a live store.
+
+The server then reads that member's password-profile records and keeps the
+one row for the configured profile. The stored `username` must equal the
+submitted username. The route does not trim that value or change its case.
+A relationship that names a different member is treated the same way. Either
+mismatch is `invalid_recovery`, and the password is not changed. On the
+Integration CM store, one recovery link was submitted as `1@test.com`, then
+`T1@test.com`, then `t1@test.com`. The first two returned the invalid or
+expired recovery-link message. The exact username succeeded and changed the
+password, so those mismatches did not consume the recovery one-time password
+before the successful reset in that environment. This does not establish
+that Elastic Path matches usernames case-sensitively on every store.
+The Password Reset page also succeeded with ` t1@test.com ` (leading and
+trailing spaces). The form trims the username before submit, so this checks
+that shopper-facing field. It does not show whether Elastic Path's redemption
+API accepts a username that still has surrounding whitespace. A redemption that has already
+returned HTTP 201 may still have consumed the recovery one-time password, so
+a retry is not assumed to work after acceptance.
+
+The password update is the same password-profile write used by password
+change. Only HTTP 200 is success. Success is `{}`. HTTP 400 and 422 are
+`password_rejected`. Any other update failure is `upstream_error`. Neither
+tries the recovery one-time password again.
+
+Elastic Path redemption HTTP 400, 404, 409, 410, and 422 are
+`invalid_recovery`. Their bodies are discarded. A wrong username at Elastic
+Path and a stored-username mismatch are the same public result. HTTP 401
+and 403 are `upstream_error` with the retry message, not an invalid link:
+those statuses are not a rejected recovery one-time password, and their
+bodies are discarded. Other redemption statuses, including HTTP 429, are
+`upstream_error`. A transport failure on the redemption call uses the
+new-link message, because the recovery one-time password may already have
+been accepted.
+
+The recovery one-time password, the new password, account-management tokens,
+member ids, and Elastic Path error bodies are not returned and are not logged.
+
+Replay after a successful reset was verified through the application on the
+Integration CM store. The same recovery link, submitted again with the
+username that had just succeeded, returned "This recovery link is invalid
+or has expired." The Elastic Path redemption status for that replay was not
+captured separately. How long an unused recovery one-time password remains
+valid was not tested. The Account Management API's
+`account_management_authentication_token_timeout_secs` (default 86400) is
+the lifetime of the account-management token created after authentication,
+not of the recovery one-time password. No store setting for that recovery
+lifetime was found. Treat a recovery one-time password as possibly
+single-use from the moment redemption returns HTTP 201, including when the
+password update fails. Ask the shopper to request a new recovery link. Do
+not assume the same recovery one-time password can correct a rejected
+password.
+
+A controlled comparison on the Integration CM store posted the same
+synthetic, non-redeemable value as `one_time_password_token` twice. The
+configured profile returned HTTP 404, title `Not Found`, detail `the
+authorization realm for the token could not be found`. A nonexistent
+profile returned HTTP 400, title `Bad Request`, detail `authentication
+failed`. The published Account Management OpenAPI specification lists those
+statuses as generic errors. It does not guarantee a distinction between an
+invalid password profile and an invalid recovery one-time password. Both
+statuses stay `invalid_recovery`. Before that call, a missing profile,
+disabled one-time passwords, or a missing `username_format` is already
+`password_profile_unavailable`.
+
+Existing account-management tokens may remain usable after the password
+changes. This package does not revoke them. Global session revocation is not
+part of this route.
+
+The recovery link the host puts in the message is
+`https://<storefront>/reset-password#token=<encoded recovery one-time password>`.
+The fragment carries the recovery one-time password in `token`. It does not
+include the username, member id, or account id. Other fragment text, such as
+`#token=<encoded recovery one-time password>&section`, is left in place when
+`token` is removed. The shopper types the username on the password-reset
+page. Encode the recovery one-time password with `encodeURIComponent`. Do not
+put it in a query parameter. The host owns the page URL, the webhook, and
+email delivery. This package does not register a webhook.
+
+This package does not rate-limit the reset route, and better-auth's
+production request limit is not a substitute. The host limits requests per
+verified client IP at the gateway, and per username or recovery attempt in
+its route handler. Serve the page and the route over HTTPS.
+
+The refusals are fixed text:
+
+- `invalid_input` (400) — the body is not exactly those three nonempty
+  strings, or the username does not match `username_format: "email"`.
+- `no_session` (401) — there is no shopper session.
+- `invalid_recovery` (400) — the recovery one-time password was rejected, or the stored username
+  or related member did not match. This is one result either way.
+- `password_rejected` (400) — the password-profile update returned HTTP 400
+  or 422 after the recovery one-time password was redeemed. Request a new recovery link before
+  trying another password.
+- `password_profile_unavailable` (502) — before redemption, the profile
+  cannot be resolved, one-time passwords are not enabled, or
+  `username_format` is missing. After a 201 with no usable account token,
+  the message asks the shopper to contact the store. When the
+  password-profile record cannot be chosen after redemption, the message
+  says to request a new recovery link.
+- `upstream_error` (502) — any other failure. Before redemption, and for
+  redemption HTTP 401 and 403, the message says to try again. Once
+  redemption has been attempted and the response is not a completed 201,
+  401, or 403, including a transport failure on that call, the message says
+  to request a new recovery link.
 
 `POST /ep/account/roster` reads the same list later in the session. With no
 body it reads every page on the server and answers the whole list. With
@@ -1181,6 +1314,8 @@ Then bind the `EPProductProvider` component's advanced `product` prop to `$q.pro
 - **EPAccountChangePasswordField** — Current, new, or confirm-password input for the Change Password Form Provider (`name`: `currentPassword`, `newPassword`, or `confirmPassword`). Password inputs, with autocomplete `current-password` for the current password and `new-password` for the other two. Read-only in the Studio canvas and while a change is submitting. Does not publish the value. Place the form inside **EP Account Provider**, then **EP Account Gate** with When set to `authenticated`. In the form slot, use one field for each of `currentPassword`, `newPassword`, and `confirmPassword`. A designer can rearrange them. Leaving out the confirm field does not make confirmation optional. A native button's click action is the form's Submit ref action. Bind native text to `$ctx.accountChangePasswordFormData.error?.message`, and to `$ctx.accountChangePasswordFormData.status` when the page should show success. `current_password_invalid` on that error is a wrong current password, not an expired shopper session
 - **EPAccountPasswordRecoveryRequestFormProvider** — Password-recovery-request form inside the Account Provider. An account member is not required. Owns the username internally and publishes only `$ctx.accountPasswordRecoveryRequestFormData` (`status`: `idle | submitting | submitted | error`, `isSubmitting`, `error`: `{ code, message } | null`). The username is not published. A normal Studio button calls this Provider's `submit()` ref action. `submit()` does nothing in Studio Canvas, including interactive Canvas, while a request is in progress, or again for a username that was just confirmed. **Send again** is a second ref action. It bypasses that confirmed-username guard and requests recovery for the current username, including one Submit would leave confirmed. It still does nothing in Studio Canvas or while a request is in progress. Do not place the form inside an authenticated-only gate. Preview State only simulates form states during design. Published pages ignore it. **Canvas and Live Preview:** Studio Live Preview and hosted runtime pages can send real recovery requests. Studio Canvas does not
 - **EPAccountPasswordRecoveryRequestField** — Username input for the Password Recovery Request Form Provider (`inputType`: `text` or `email`). Text is the default. Email changes the input and autocomplete only; the password profile decides whether the username must be an email. Read-only in the Studio canvas and while recovery is submitting. Does not publish the value. Place the form inside **EP Account Provider**, outside an authenticated gate. A native button's click action is the form's Submit or Send again ref action. Bind native text to `$ctx.accountPasswordRecoveryRequestFormData.error?.message`, and to `$ctx.accountPasswordRecoveryRequestFormData.status` when the page should show success
+- **EPAccountPasswordResetFormProvider** — Password-reset form inside the Account Provider. An account member is not required. Owns the username, new password, and confirmation. The recovery one-time password is read from the URL fragment `#token=` and then removed with `history.replaceState`, keeping the path, query, other fragment text, and history state. A later `#token=` on the same page replaces the captured recovery one-time password and does not submit. Submit does nothing again after success until a new recovery one-time password is available. A non-empty **Recovery Token** prop is sent instead of the fragment; the fragment is still removed. Publishes only `$ctx.accountPasswordResetFormData` (`status`: `idle | submitting | submitted | error`, `isSubmitting`, `error`: `{ code, message } | null`). The username, passwords, and recovery one-time password are not published. A normal Studio button calls this Provider's `submit()` ref action. `submit()` does nothing in Studio Canvas, including interactive Canvas, or while a reset is already in progress. Confirmation is required and is never sent. Success clears the two password fields and leaves the shopper session as it was. Do not place the form inside an authenticated-only gate. Preview State only simulates form states during design. Published pages ignore it. **Canvas and Live Preview:** Studio Live Preview and hosted runtime pages can redeem a real recovery one-time password and change a password. Studio Canvas does not. Use a disposable test account when testing in Live Preview
+- **EPAccountPasswordResetField** — Username, new-password, or confirm-password input for the Password Reset Form Provider (`name`: `username`, `newPassword`, or `confirmPassword`). Password fields are password inputs with autocomplete `new-password`. Username is text unless Input Type is `email`, which changes that input and its autocomplete only. Read-only in the Studio canvas and while a reset is submitting. Does not publish the value. Place the form inside **EP Account Provider**, outside an authenticated gate. A native button's click action is the form's Submit ref action. Bind native text to `$ctx.accountPasswordResetFormData.error?.message`, and to `$ctx.accountPasswordResetFormData.status` when the page should show success
 - **EPAccountGate** — Renders children when `$ctx.account` matches a condition (`authenticated`, `anonymous`, `selected`, `lapsed`). Consumes the Provider boundary; does not fetch
 - **EPAccountField** — Displays one `$ctx.account` value (member id, member name, member email, or a selected or lapsed organisation name or id). Name and email are empty when the shopper is anonymous, the account is loading, or the profile is absent. Consumes the Provider boundary
 - **EPAccountAddressProvider** — Reads the selected organisation's saved addresses with `identity.accountAddresses()` and publishes `$ctx.accountAddresses` (`status`: `loading | ready | empty | error`, `addresses`, `total`, `error`: `{ code, message } | null`). Place it inside EP Account Provider. It takes no account id, token, filter, or path, and it has no reload action. A normal Studio button calls this Provider's `delete(addressId)` ref action with `$ctx.currentAccountAddress.id`. `delete` no-ops in the Plasmic canvas, does nothing while a delete is in progress, and does nothing again for an address that has already been deleted. At runtime it sends `identity.deleteAccountAddress({ id })` with that trimmed id, then reads the book again. The row stays until that read commits. While that cycle is in progress, every row's `$ctx.accountAddressDeleteData.isDeleting` is true, and only the address being deleted has `status: "deleting"`. Other rows stay `idle` with no error. If the delete succeeds and the read fails, that row stays `deleted` and the error is `account_addresses_refresh_failed`: `The saved address was deleted, but the address list could not be refreshed.` A later delete of a different address is still possible. While `$ctx.account.isLoading` is true, including logout and a reload of the same organisation, status is `loading`, `addresses` is empty, and it does not call. If that reload settles on the same selected organisation, the committed book is shown again without another call. A selected account loads the collection: rows are `ready`, and `{ addresses: [], total }` is `empty`. No selected organisation publishes `error` / `no_selected_account` and does not call. A lapsed organisation publishes `error` / `account_lapsed` and does not call. No account member, or no `$ctx.account`, publishes `error` / `no_account_member`. A failed read publishes `error` with `epIdentityErrorCode()` and the identity error message. `addresses` is empty unless `status` is `ready`. Changing the selected account publishes `loading` and no rows on that render, then loads the new organisation. After a successful create or delete, the address provider reads the book again. That read keeps the current rows visible until it commits, and it is not a Studio reload action. Preview State is Studio only: `auto` shows two sample addresses; `withAddresses`, `empty`, `loading`, `error`, `noSelectedAccount`, and `lapsed` force that state on the canvas. The canvas never calls `identity.accountAddresses()`. Published pages ignore Preview State

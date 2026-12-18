@@ -66,6 +66,22 @@ export {
   epAccountPasswordRecoveryRequestFieldMeta,
 } from "./EPAccountPasswordRecoveryRequestField";
 export {
+  EPAccountPasswordResetFormProvider,
+  registerEPAccountPasswordResetFormProvider,
+  epAccountPasswordResetFormProviderMeta,
+} from "./EPAccountPasswordResetFormProvider";
+export type {
+  AccountPasswordResetFormData,
+  AccountPasswordResetFormError,
+  AccountPasswordResetFormStatus,
+  AccountPasswordResetPreviewState,
+} from "./EPAccountPasswordResetFormProvider";
+export {
+  EPAccountPasswordResetField,
+  registerEPAccountPasswordResetField,
+  epAccountPasswordResetFieldMeta,
+} from "./EPAccountPasswordResetField";
+export {
   EPAccountGate,
   registerEPAccountGate,
   epAccountGateMeta,

@@ -31,6 +31,8 @@ export type {
   EpAccountChangePasswordResult,
   EpAccountRequestPasswordRecoveryRequest,
   EpAccountRequestPasswordRecoveryResult,
+  EpAccountResetPasswordRequest,
+  EpAccountResetPasswordResult,
   EpAccountLoginRequest,
   EpAccountLoginResult,
   EpAccountMemberResult,

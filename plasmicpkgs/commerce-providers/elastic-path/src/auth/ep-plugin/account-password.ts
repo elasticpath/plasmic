@@ -9,6 +9,7 @@
 import { updatePasswordProfileInfo } from "@epcc-sdk/sdks-shopper";
 import { buildFixedTokenEpClient } from "../../ep-server-functions/fixed-token-ep-client";
 import { EP_ACCOUNT_TOKEN_HEADER, accountTokenHeaders } from "./envelope";
+import { discard, isRecord, nonemptyString } from "./json-value";
 
 export const CHANGE_PASSWORD_BODY_MESSAGE =
   "Body must include { currentPassword, newPassword }.";
@@ -56,14 +57,6 @@ function upstream(): AccountPasswordError {
     502,
     PASSWORD_UPSTREAM_MESSAGE
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === "object" && !Array.isArray(value);
-}
-
-function nonemptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
 }
 
 /**
@@ -132,7 +125,7 @@ export async function readMatchingPasswordProfileInfo(input: {
   realmId: string;
   memberId: string;
   passwordProfileId: string;
-}): Promise<{ id: string; username: string }> {
+}): Promise<{ id: string; username: string; relatedMemberId: string }> {
   const url =
     `${input.host}/v2/authentication-realms/${encodeURIComponent(
       input.realmId
@@ -154,7 +147,7 @@ export async function readMatchingPasswordProfileInfo(input: {
   }
 
   if (!response.ok) {
-    await response.text().catch(() => "");
+    await discard(response);
     throw upstream();
   }
 
@@ -173,7 +166,23 @@ export async function readMatchingPasswordProfileInfo(input: {
   if (!nonemptyString(record.id) || !nonemptyString(record.username)) {
     throw unavailable();
   }
-  return { id: record.id, username: record.username };
+  const relationships = isRecord(record.relationships)
+    ? record.relationships
+    : null;
+  const userAuthenticationInfo =
+    relationships && isRecord(relationships.user_authentication_info)
+      ? relationships.user_authentication_info
+      : null;
+  const related = userAuthenticationInfo && isRecord(userAuthenticationInfo.data)
+    ? userAuthenticationInfo.data
+    : null;
+  const relatedMemberId =
+    related && nonemptyString(related.id) ? related.id : "";
+  return {
+    id: record.id,
+    username: record.username,
+    relatedMemberId,
+  };
 }
 
 /**
@@ -215,7 +224,7 @@ export async function verifyAccountMemberPassword(input: {
   }
 
   if (response.status === 400) {
-    await response.text().catch(() => "");
+    await discard(response);
     throw new AccountPasswordError(
       "current_password_invalid",
       401,
@@ -223,7 +232,7 @@ export async function verifyAccountMemberPassword(input: {
     );
   }
   if (response.status !== 201) {
-    await response.text().catch(() => "");
+    await discard(response);
     throw upstream();
   }
 

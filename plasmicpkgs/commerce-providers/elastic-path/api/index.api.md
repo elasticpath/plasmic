@@ -153,6 +153,30 @@ export type AccountPasswordRecoveryRequestFormStatus = "idle" | "submitting" | "
 export type AccountPasswordRecoveryRequestPreviewState = "auto" | "idle" | "submitting" | "submitted" | "error" | "invalid";
 
 // @public (undocumented)
+export interface AccountPasswordResetFormData {
+    // (undocumented)
+    error: AccountPasswordResetFormError | null;
+    // (undocumented)
+    isSubmitting: boolean;
+    // (undocumented)
+    status: AccountPasswordResetFormStatus;
+}
+
+// @public (undocumented)
+export interface AccountPasswordResetFormError {
+    // (undocumented)
+    code: string;
+    // (undocumented)
+    message: string;
+}
+
+// @public (undocumented)
+export type AccountPasswordResetFormStatus = "idle" | "submitting" | "submitted" | "error";
+
+// @public (undocumented)
+export type AccountPasswordResetPreviewState = "auto" | "idle" | "submitting" | "submitted" | "error" | "invalid" | "confirmMismatch" | "invalidRecovery";
+
+// @public (undocumented)
 export type AccountPreviewState = "auto" | AccountState;
 
 // @public (undocumented)
@@ -1022,6 +1046,18 @@ export const EPAccountPasswordRecoveryRequestFormProvider: React_2.ForwardRefExo
 export const epAccountPasswordRecoveryRequestFormProviderMeta: CodeComponentMeta<EPAccountPasswordRecoveryRequestFormProviderProps>;
 
 // @public (undocumented)
+export function EPAccountPasswordResetField(props: EPAccountPasswordResetFieldProps): React_2.JSX.Element | null;
+
+// @public (undocumented)
+export const epAccountPasswordResetFieldMeta: CodeComponentMeta<EPAccountPasswordResetFieldProps>;
+
+// @public (undocumented)
+export const EPAccountPasswordResetFormProvider: React_2.ForwardRefExoticComponent<EPAccountPasswordResetFormProviderProps & React_2.RefAttributes<EPAccountPasswordResetFormProviderActions>>;
+
+// @public (undocumented)
+export const epAccountPasswordResetFormProviderMeta: CodeComponentMeta<EPAccountPasswordResetFormProviderProps>;
+
+// @public (undocumented)
 export function EPAccountProfileField(props: EPAccountProfileFieldProps): React_2.JSX.Element | null;
 
 // @public (undocumented)
@@ -1071,6 +1107,19 @@ export interface EpAccountRequestPasswordRecoveryRequest {
 
 // @public
 export type EpAccountRequestPasswordRecoveryResult = Record<string, never>;
+
+// @public
+export interface EpAccountResetPasswordRequest {
+    // (undocumented)
+    newPassword: string;
+    // (undocumented)
+    recoveryToken: string;
+    // (undocumented)
+    username: string;
+}
+
+// @public
+export type EpAccountResetPasswordResult = Record<string, never>;
 
 // @public (undocumented)
 export interface EpAccountRosterRequest {
@@ -1587,6 +1636,11 @@ export interface EpIdentityOperations {
     requestPasswordRecovery: {
         request: EpAccountRequestPasswordRecoveryRequest;
         response: EpAccountRequestPasswordRecoveryResult;
+    };
+    // (undocumented)
+    resetPassword: {
+        request: EpAccountResetPasswordRequest;
+        response: EpAccountResetPasswordResult;
     };
     // (undocumented)
     rollAccount: {
@@ -2284,6 +2338,12 @@ export function registerEPAccountPasswordRecoveryRequestField(loader?: Registera
 
 // @public (undocumented)
 export function registerEPAccountPasswordRecoveryRequestFormProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountPasswordRecoveryRequestFormProviderProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountPasswordResetField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountPasswordResetFieldProps>): void;
+
+// @public (undocumented)
+export function registerEPAccountPasswordResetFormProvider(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountPasswordResetFormProviderProps>): void;
 
 // @public (undocumented)
 export function registerEPAccountProfileField(loader?: Registerable, customMeta?: CodeComponentMeta<EPAccountProfileFieldProps>): void;
