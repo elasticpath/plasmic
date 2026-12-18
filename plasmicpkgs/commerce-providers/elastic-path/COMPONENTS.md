@@ -914,13 +914,13 @@ Example:
 
 ## 12. Account password reset
 
-These two components redeem a recovery code and set a new password. They do not sign the shopper in, and they do not replace an existing shopper session. The host delivers the recovery message and chooses the page URL. This package does not register a webhook.
+These two components redeem a recovery one-time password and set a new password. They do not sign the shopper in, and they do not replace an existing shopper session. The host delivers the recovery message and chooses the page URL. This package does not register a webhook.
 
-The recovery link is `https://<storefront>/reset-password#token=<encoded-otp>`. The shopper types their username. The code is the `token` fragment component. The provider reads it, keeps it for Submit, and removes only that component with `history.replaceState`. The path, query string, other fragment text such as `section`, and `history.state` stay. A later `#token=` on the same page replaces the captured code and does not redeem it. A non-empty Recovery Token prop is sent instead of the fragment. The fragment is still removed. Do not bind that prop to a query parameter.
+The recovery link is `https://<storefront>/reset-password#token=<encoded recovery one-time password>`. The shopper types their username. The recovery one-time password is the `token` fragment component. The provider reads it, keeps it for Submit, and removes only that component with `history.replaceState`. The path, query string, other fragment text such as `section`, and `history.state` stay. A later `#token=` on the same page replaces the captured recovery one-time password and does not redeem it. A non-empty Recovery Token prop is sent instead of the fragment. The fragment is still removed. Do not bind that prop to a query parameter.
 
 The browser calls `identity.resetPassword({ username, recoveryToken, newPassword })`, which posts to `/ep/account/password/recovery/reset`. The username is trimmed in the form and then sent as that trimmed string. The passwords are not trimmed. Confirmation is required and is not sent. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not signed in again.
 
-A code may already be spent when Elastic Path accepts the redemption, including when the password update then fails. `password_rejected` and the after-redemption `upstream_error` both say to request a new recovery link. `invalid_recovery` is the same result for a rejected code and a username that does not match the stored password-profile username.
+A recovery one-time password may already be spent when Elastic Path accepts the redemption, including when the password update then fails. `password_rejected` and the new-link `upstream_error` both say to request a new recovery link. `invalid_recovery` is the same result for a rejected recovery one-time password and a username that does not match the stored password-profile username.
 
 ### EPAccountPasswordResetFormProvider
 
@@ -936,11 +936,13 @@ A code may already be spent when Elastic Path accepts the redemption, including 
 
 **DataProviders:**
 
-- `accountPasswordResetFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The username, passwords, and recovery code are not in this object.
+- `accountPasswordResetFormData` — `{ status, isSubmitting, error }`. `status` is `idle`, `submitting`, `submitted`, or `error`. `error` is `{ code, message }` or `null`. The username, passwords, and recovery one-time password are not in this object.
 
-**Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, and it does nothing while a reset is already in progress. It also does nothing again after success for the same code, including an explicit Recovery Token. A new `#token=` after success starts another password reset and still waits for Submit. An empty field publishes `invalid_input` and does not call. A confirmation mismatch publishes `confirm_mismatch` and does not call. A missing code publishes `invalid_recovery` and does not call. Success clears the two password fields and sets `submitted`.
+**Submit** is a ref action with no arguments. Wire a native button to it. It does nothing in the Studio canvas, and it does nothing while a reset is already in progress. It also does nothing again after success for the same recovery one-time password, including an explicit Recovery Token. A new `#token=` after success starts another password reset and still waits for Submit. An empty field publishes `invalid_input` and does not call. A confirmation mismatch publishes `confirm_mismatch` and does not call. A missing recovery one-time password publishes `invalid_recovery` and does not call. Success clears the two password fields and sets `submitted`.
 
-**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` and the message that asks for a new recovery link. `invalid` publishes the empty-field messages. `confirmMismatch` publishes `confirm_mismatch` / `Passwords do not match.` `invalidRecovery` publishes `invalid_recovery` / `This recovery link is invalid or has expired.` Studio Canvas, including interactive Canvas, does not call `identity.resetPassword()` and does not read or remove the fragment. Studio Live Preview and hosted runtime pages can redeem a real code and change a password.
+On the Integration CM store, one recovery link was tried as `1@test.com`, then `T1@test.com`, then `t1@test.com`. The first two returned the invalid or expired recovery-link message. The exact username succeeded and changed the password, so those mismatches did not consume the recovery one-time password in that environment. That is not a guarantee of case-sensitive matching on every store. The Password Reset page also succeeded with surrounding spaces on the username; the form trims before submit, so Elastic Path whitespace handling was not verified. Reusing that recovery link after success returned the same message. The redemption status for that replay, and the lifetime of an unused recovery one-time password, were not verified. Redemption HTTP 400 and 404 both remain `invalid_recovery`. A missing or unavailable configured password profile is rejected before redemption.
+
+**Preview State:** `auto` and `idle` follow the form. `submitting` and `submitted` force those statuses. `error` publishes `upstream_error` and the message that asks for a new recovery link. `invalid` publishes the empty-field messages. `confirmMismatch` publishes `confirm_mismatch` / `Passwords do not match.` `invalidRecovery` publishes `invalid_recovery` / `This recovery link is invalid or has expired.` Studio Canvas, including interactive Canvas, does not call `identity.resetPassword()` and does not read or remove the fragment. Studio Live Preview and hosted runtime pages can redeem a real recovery one-time password and change a password.
 
 ### EPAccountPasswordResetField
 
@@ -961,4 +963,4 @@ Example, on the host's reset page, outside an authenticated gate:
 3. A native button whose click action is that provider's Submit action.
 4. Native text bound to `$ctx.accountPasswordResetFormData.error?.message`. Bind `$ctx.accountPasswordResetFormData.status` where the page should show `submitted`.
 
-The host's recovery message links to this page with the OTP in the fragment. This package does not send that message.
+The host's recovery message links to this page with the recovery one-time password in the fragment. This package does not send that message.

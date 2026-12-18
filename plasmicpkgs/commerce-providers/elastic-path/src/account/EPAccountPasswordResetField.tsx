@@ -10,8 +10,7 @@ import registerComponent, {
 import React from "react";
 import { Registerable } from "../registerable";
 import { useAccountPasswordResetForm } from "./EPAccountPasswordResetFormProvider";
-
-type PasswordResetFieldName = "username" | "newPassword" | "confirmPassword";
+import { PasswordResetFieldName } from "./password-reset-fields";
 type UsernameInputType = "text" | "email";
 
 interface EPAccountPasswordResetFieldProps {

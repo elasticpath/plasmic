@@ -1,7 +1,7 @@
 /**
- * EPAccountPasswordResetFormProvider — redeems a recovery code and sets a new password.
+ * EPAccountPasswordResetFormProvider — redeems a recovery one-time password and sets a new password.
  *
- * Owns the username and the two password fields. The recovery code comes from
+ * Owns the username and the two password fields. The recovery one-time password comes from
  * the URL fragment `#token=`, or from the `recoveryToken` prop when that prop
  * is a non-empty string. The fragment is removed with `history.replaceState`
  * after the value is kept for this form. That first call keeps the current
@@ -29,8 +29,7 @@ import { epIdentityErrorCode } from "../identity/client";
 import { useEpIdentity } from "../identity/useEpIdentity";
 import { Registerable } from "../registerable";
 import { useCanvasPreviewState } from "../utils/canvas-preview-state";
-
-type PasswordResetFieldName = "username" | "newPassword" | "confirmPassword";
+import { PasswordResetFieldName } from "./password-reset-fields";
 
 export type AccountPasswordResetFormStatus =
   | "idle"
@@ -111,6 +110,7 @@ const REQUIRED = "This field is required";
 const REQUIRED_FORM = "Please complete the required fields.";
 const PASSWORDS_MISMATCH = "Passwords do not match.";
 const INVALID_RECOVERY = "This recovery link is invalid or has expired.";
+const EMAIL_USERNAME_MESSAGE = "Enter a valid email address.";
 const RESET_FAILED =
   "The password could not be reset. Request a new recovery link and try again.";
 const PREVIEW_ERROR: AccountPasswordResetFormError = {
@@ -245,6 +245,14 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
     };
   }, []);
 
+  const activeRecoveryToken = useCallback(() => {
+    const explicit =
+      typeof recoveryToken === "string" && recoveryToken.length > 0
+        ? recoveryToken
+        : null;
+    return explicit ?? fragmentTokenRef.current;
+  }, [recoveryToken]);
+
   const applyFragment = useCallback(() => {
     const captured = recoveryTokenFromHash(window.location.hash);
     if (!captured) return;
@@ -260,11 +268,7 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
     window.history.replaceState(state, "", next);
     pendingRouterSyncRef.current = stateHasRouterMarker(state) ? next : null;
     if (captured === previous || submittingRef.current) return;
-    const explicit =
-      typeof recoveryToken === "string" && recoveryToken.length > 0
-        ? recoveryToken
-        : null;
-    const active = explicit ?? captured;
+    const active = activeRecoveryToken();
     if (succeededTokenRef.current && active === succeededTokenRef.current) {
       return;
     }
@@ -274,7 +278,7 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
       setStatus("idle");
       setError(null);
     }
-  }, [recoveryToken]);
+  }, [activeRecoveryToken]);
 
   const syncStrippedUrl = useCallback(() => {
     const next = pendingRouterSyncRef.current;
@@ -330,14 +334,6 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
     setErrors((prev) => (prev[name] ? { ...prev, [name]: null } : prev));
   }, []);
 
-  const activeRecoveryToken = useCallback(() => {
-    const explicit =
-      typeof recoveryToken === "string" && recoveryToken.length > 0
-        ? recoveryToken
-        : null;
-    return explicit ?? fragmentTokenRef.current;
-  }, [recoveryToken]);
-
   const fragmentWasReplaced = useCallback(
     (requestToken: string) => {
       if (fragmentTokenRef.current === requestToken) return false;
@@ -351,11 +347,7 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
     if (inEditor) return;
     if (submittingRef.current) return;
 
-    const explicit =
-      typeof recoveryToken === "string" && recoveryToken.length > 0
-        ? recoveryToken
-        : null;
-    const token = explicit ?? fragmentTokenRef.current;
+    const token = activeRecoveryToken();
     if (
       statusRef.current === "submitted" &&
       (!token || token === succeededTokenRef.current)
@@ -428,7 +420,10 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
       errorRef.current = next;
       setStatus("error");
       setError(next);
-      if (next.code === "invalid_input") {
+      if (
+        next.code === "invalid_input" &&
+        next.message === EMAIL_USERNAME_MESSAGE
+      ) {
         setErrors({ ...EMPTY_ERRORS, username: next.message });
       }
       submittingRef.current = false;
@@ -458,7 +453,7 @@ export const EPAccountPasswordResetFormProvider = React.forwardRef<
       setError(null);
     }
     submittingRef.current = false;
-  }, [inEditor, values, identity, recoveryToken, fragmentWasReplaced]);
+  }, [inEditor, values, identity, activeRecoveryToken, fragmentWasReplaced]);
 
   useImperativeHandle(ref, () => ({ submit }), [submit]);
 
@@ -535,7 +530,7 @@ export const epAccountPasswordResetFormProviderMeta: CodeComponentMeta<EPAccount
     name: "plasmic-commerce-ep-account-password-reset-form-provider",
     displayName: "EP Account Password Reset Form Provider",
     description:
-      "Redeems a recovery code and sets a new password. The shopper types their username. The code is read from the #token= fragment and then removed from the address bar, unless Recovery Token is a non-empty string, which is sent instead. Wire a button to the Submit action. Confirmation is checked here and is not sent. Does not sign the shopper in, and does not publish the username, passwords, or recovery code. Studio Canvas does not redeem a code. Studio Live Preview can.",
+      "Redeems a recovery one-time password and sets a new password. The shopper types their username. The recovery one-time password is read from the #token= fragment and then removed from the address bar, unless Recovery Token is a non-empty string, which is sent instead. Wire a button to the Submit action. Confirmation is checked here and is not sent. Does not sign the shopper in, and does not publish the username, passwords, or recovery one-time password. Studio Canvas does not redeem one. Studio Live Preview can.",
     props: {
       children: {
         type: "slot",
@@ -580,7 +575,7 @@ export const epAccountPasswordResetFormProviderMeta: CodeComponentMeta<EPAccount
         displayName: "Preview State",
         advanced: true,
         description:
-          "Studio only. Auto and idle follow the form. The other values force that status on the canvas. The canvas does not redeem a recovery code or change a password. Published pages ignore this.",
+          "Studio only. Auto and idle follow the form. The other values force that status on the canvas. The canvas does not redeem a recovery one-time password or change a password. Published pages ignore this.",
       },
     },
     providesData: true,
@@ -591,7 +586,7 @@ export const epAccountPasswordResetFormProviderMeta: CodeComponentMeta<EPAccount
       submit: {
         displayName: "Submit",
         description:
-          "Redeem the recovery code and set the new password. No-op in the Studio canvas, while a reset is already in progress, and again after success until a new recovery code is available.",
+          "Redeem the recovery one-time password and set the new password. No-op in the Studio canvas, while a reset is already in progress, and again after success until a new recovery one-time password is available.",
         argTypes: [],
       },
     },

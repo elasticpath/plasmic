@@ -196,25 +196,30 @@ removed component or a removed published prop. All are empty instead.
 `POST /ep/account/password/recovery/reset` redeem a recovery one-time
 password and set a new password-profile password. The shopper session is
 required. An account member is not. The server uses the configured password
-profile, redeems the code with Elastic Path passwordless authentication, and
-updates the password only after the stored username matches. The
-account-management token from redemption is not written onto the shopper
-session. Success is `{}`. The shopper is not signed in. A redemption HTTP
-201 may already have consumed the code, including when the later password
-update fails; those failures say to request a new recovery link. A 201 with
-no usable account-management token asks the shopper to contact the store.
-That result has not been verified on a live store. Redemption HTTP 401 and
-403 are `upstream_error`. OTP replay and expiry were not independently
-verified. This package does not rate-limit the route. The host limits
+profile, redeems the recovery one-time password with Elastic Path
+passwordless authentication, and updates the password only after the stored
+username matches. The account-management token from redemption is not
+written onto the shopper session. Success is `{}`. The shopper is not signed
+in. A redemption HTTP 201 may already have consumed the recovery one-time
+password, including when the later password update fails; those failures say
+to request a new recovery link. A 201 with no usable account-management
+token asks the shopper to contact the store. That result has not been
+verified on a live store. Redemption HTTP 401 and 403 are `upstream_error`.
+On the Integration CM store, mismatched usernames did not consume one
+recovery link before an exact-username reset, and reusing that link after
+success returned the invalid or expired recovery-link message. The
+redemption status for that replay, and unused-credential expiry, were not
+verified. Case-sensitive matching is not claimed for every store. This package does not rate-limit the route. The host limits
 requests per verified client IP, and per username or recovery attempt.
 Studio components are **EP Account Password Reset Form Provider** and **EP
-Account Password Reset Field**. The provider reads the code from `#token=`,
-including a later fragment on the same page, and removes only that
-component. The address bar is cleared with the current history entry. The
-App Router records that stripped URL only after its history patch is
-installed, so a refresh does not restore the code and back navigation keeps
-the router's history marker. Submit does not run again after success until a
-new code is available. Studio Canvas does not redeem a code. Studio Live
+Account Password Reset Field**. The provider reads the recovery one-time
+password from `#token=`, including a later fragment on the same page, and
+removes only that component. The address bar is cleared with the current
+history entry. The App Router records that stripped URL only after its
+history patch is installed, so a refresh does not restore the recovery
+one-time password and back navigation keeps the router's history marker.
+Submit does not run again after success until a new recovery one-time
+password is available. Studio Canvas does not redeem one. Studio Live
 Preview can.
 
 `identity.requestPasswordRecovery({ username })` and

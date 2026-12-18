@@ -5,6 +5,8 @@
  * store. This starts an Elastic Path one-time-password request and discards
  * whatever that call returns, including a token.
  */
+import { discard, isRecord, nonemptyString } from "./json-value";
+
 export const RECOVERY_BODY_MESSAGE = "Body must include { username }.";
 export const RECOVERY_EMAIL_MESSAGE = "Enter a valid email address.";
 export const RECOVERY_UNAVAILABLE_MESSAGE =
@@ -48,14 +50,6 @@ function upstream(): PasswordRecoveryError {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === "object" && !Array.isArray(value);
-}
-
-function nonemptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
 /**
  * The body may contain only `username`. The value is used as supplied.
  * This route does not trim or normalize it. Anything else names a realm,
@@ -69,10 +63,6 @@ export function parsePasswordRecoveryBody(
   if (keys.length !== 1 || keys[0] !== "username") return { ok: false };
   if (!nonemptyString(body.username)) return { ok: false };
   return { ok: true, username: body.username };
-}
-
-async function discard(response: Response): Promise<void> {
-  await response.text().catch(() => "");
 }
 
 function passwordProfileUrl(input: {

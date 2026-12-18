@@ -25,6 +25,8 @@ jest.mock("@plasmicapp/host/registerComponent", () => {
   return fn;
 });
 
+import { readFileSync } from "fs";
+import path from "path";
 import React, { useEffect } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
@@ -366,6 +368,65 @@ describe("EP Account Password Reset form", () => {
     });
     expect(publishedForm().error.code).toBe("invalid_input");
     expect(fetchMock.resetCalls()).toHaveLength(0);
+  });
+
+  it("uses the same email message as the recovery route without importing it", () => {
+    const formSource = readFileSync(
+      path.join(__dirname, "../EPAccountPasswordResetFormProvider.tsx"),
+      "utf8"
+    );
+    const recoverySource = readFileSync(
+      path.join(__dirname, "../../auth/ep-plugin/account-password-recovery.ts"),
+      "utf8"
+    );
+    const formMessage = formSource.match(
+      /const EMAIL_USERNAME_MESSAGE = "([^"]*)";/
+    )?.[1];
+    const routeMessage = recoverySource.match(
+      /export const RECOVERY_EMAIL_MESSAGE = "([^"]*)";/
+    )?.[1];
+    expect(formMessage).toBe("Enter a valid email address.");
+    expect(formMessage).toBe(routeMessage);
+    expect(formSource).not.toMatch(/account-password-recovery/);
+  });
+
+  it("shows a username-format invalid_input on the username field", async () => {
+    window.history.replaceState(null, "", `/reset-password#token=${OTP}`);
+    const message = "Enter a valid email address.";
+    const fetchMock = installFetch({
+      status: 400,
+      body: { error: "invalid_input", code: "invalid_input", message },
+    });
+    const formRef = React.createRef<ResetActions>();
+    render(<Form formRef={formRef} />);
+    fill();
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.resetCalls()).toHaveLength(1);
+    expect(publishedForm().error).toEqual({ code: "invalid_input", message });
+    expect(document.querySelector("[data-ep-field-error]")?.textContent).toBe(
+      message
+    );
+  });
+
+  it("keeps a body-shape invalid_input on the form", async () => {
+    window.history.replaceState(null, "", `/reset-password#token=${OTP}`);
+    const message =
+      "Body must include { username, recoveryToken, newPassword }.";
+    const fetchMock = installFetch({
+      status: 400,
+      body: { error: "invalid_input", code: "invalid_input", message },
+    });
+    const formRef = React.createRef<ResetActions>();
+    render(<Form formRef={formRef} />);
+    fill();
+    await act(async () => {
+      await formRef.current!.submit();
+    });
+    expect(fetchMock.resetCalls()).toHaveLength(1);
+    expect(publishedForm().error).toEqual({ code: "invalid_input", message });
+    expect(document.querySelector("[data-ep-field-error]")).toBeNull();
   });
 
   it("reports a missing token without calling", async () => {

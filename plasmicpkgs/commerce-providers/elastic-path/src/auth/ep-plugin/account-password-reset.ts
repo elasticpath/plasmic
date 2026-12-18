@@ -22,6 +22,7 @@ import {
   assertUsernameFormat,
   readPasswordProfileRecoverySettings,
 } from "./account-password-recovery";
+import { discard, isRecord, nonemptyString } from "./json-value";
 
 export const RESET_BODY_MESSAGE =
   "Body must include { username, recoveryToken, newPassword }.";
@@ -67,11 +68,17 @@ function invalidRecovery(): PasswordResetError {
   );
 }
 
-function upstreamBefore(): PasswordResetError {
+/** The shopper can retry. Redemption was not accepted. */
+function tryAgainUpstream(): PasswordResetError {
   return new PasswordResetError("upstream_error", 502, RESET_UPSTREAM_MESSAGE);
 }
 
-function upstreamAfter(): PasswordResetError {
+/**
+ * Ask for a new recovery link. Elastic Path may already have accepted the
+ * recovery one-time password, including when the redeem request itself fails
+ * and acceptance is uncertain.
+ */
+function newLinkUpstream(): PasswordResetError {
   return new PasswordResetError(
     "upstream_error",
     502,
@@ -101,14 +108,6 @@ function noAccountToken(): PasswordResetError {
     502,
     RESET_SUPPORT_MESSAGE
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === "object" && !Array.isArray(value);
-}
-
-function nonemptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
 }
 
 /**
@@ -151,19 +150,15 @@ export function parseResetPasswordBody(
   };
 }
 
-async function discard(response: Response): Promise<void> {
-  await response.text().catch(() => "");
-}
-
 function beforeRedemption(err: unknown): PasswordResetError {
   if (err instanceof PasswordRecoveryError) {
     if (err.code === "invalid_input") {
       return new PasswordResetError("invalid_input", 400, RECOVERY_EMAIL_MESSAGE);
     }
     if (err.code === "password_profile_unavailable") return unavailableBefore();
-    return upstreamBefore();
+    return tryAgainUpstream();
   }
-  return upstreamBefore();
+  return tryAgainUpstream();
 }
 
 /**
@@ -204,7 +199,7 @@ export async function redeemRecoveryToken(input: {
       }),
     });
   } catch {
-    throw upstreamAfter();
+    throw newLinkUpstream();
   }
 
   if (INVALID_REDEMPTION_STATUSES.has(response.status)) {
@@ -213,11 +208,11 @@ export async function redeemRecoveryToken(input: {
   }
   if (response.status === 401 || response.status === 403) {
     await discard(response);
-    throw upstreamBefore();
+    throw tryAgainUpstream();
   }
   if (response.status !== 201) {
     await discard(response);
-    throw upstreamAfter();
+    throw newLinkUpstream();
   }
 
   const body = (await response.json().catch(() => null)) as {
@@ -234,7 +229,7 @@ export async function redeemRecoveryToken(input: {
   }
   if (body) body.data = null;
 
-  if (!nonemptyString(memberId)) throw upstreamAfter();
+  if (!nonemptyString(memberId)) throw newLinkUpstream();
   if (!accountToken) throw noAccountToken();
   return { memberId, accountToken };
 }
@@ -291,7 +286,7 @@ export async function resetPasswordWithRecoveryToken(input: {
     ) {
       throw unavailableAfter();
     }
-    throw upstreamAfter();
+    throw newLinkUpstream();
   }
 
   if (
@@ -323,6 +318,6 @@ export async function resetPasswordWithRecoveryToken(input: {
         RESET_REJECTED_MESSAGE
       );
     }
-    throw upstreamAfter();
+    throw newLinkUpstream();
   }
 }
