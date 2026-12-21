@@ -103,9 +103,11 @@ export interface PlasmicImgProps extends ImgTagProps {
 
   /**
    * ImageLoader to use for loading different dimensions of the image.
+   * "plasmic" uses Plasmic's image optimizer, and a URL string uses the image
+   * optimizer hosted at that base URL.
    * If none specified, will not attempt to load different dimensions.
    */
-  loader?: "plasmic" | ImageLoader;
+  loader?: "plasmic" | string | ImageLoader;
 
   /**
    * Style applied to the wrapper element. objectFit and objectPosition
@@ -123,12 +125,12 @@ export interface PlasmicImgProps extends ImgTagProps {
 
 export const PlasmicImg = React.forwardRef(function PlasmicImg(
   props: PlasmicImgProps,
-  outerRef: React.Ref<HTMLElement>
+  outerRef: React.Ref<HTMLElement>,
 ) {
-  let {
+  const {
     src,
     className,
-    displayWidth,
+    displayWidth: requestedWidth,
     displayHeight,
     displayMinWidth,
     displayMinHeight,
@@ -152,17 +154,17 @@ export const PlasmicImg = React.forwardRef(function PlasmicImg(
   const { fullWidth, fullHeight, aspectRatio } = !src
     ? { fullWidth: undefined, fullHeight: undefined, aspectRatio: undefined }
     : typeof src === "string"
-    ? getImageSizeData(
-        getPixelLength(props.width),
-        getPixelLength(props.height)
-      )
-    : src;
+      ? getImageSizeData(
+          getPixelLength(props.width),
+          getPixelLength(props.height),
+        )
+      : src;
   const srcStr = src
     ? typeof src === "string"
       ? src
       : typeof src.src === "string"
-      ? src.src
-      : src.src.src
+        ? src.src
+        : src.src.src
     : "";
 
   // Assume external image if either dimension is null and use usual <img>
@@ -179,13 +181,12 @@ export const PlasmicImg = React.forwardRef(function PlasmicImg(
     );
   }
 
-  if (
+  const displayWidth =
     isSvg(srcStr) &&
     (displayHeight == null || displayHeight === "auto") &&
-    (displayWidth == null || displayWidth === "auto")
-  ) {
-    displayWidth = "100%";
-  }
+    (requestedWidth == null || requestedWidth === "auto")
+      ? "100%"
+      : requestedWidth;
 
   let computedDisplayWidth = displayWidth;
   if (
@@ -209,19 +210,20 @@ export const PlasmicImg = React.forwardRef(function PlasmicImg(
 
   let spacerWidth = fullWidth;
   let spacerHeight = fullHeight;
-  if (aspectRatio && isFinite(aspectRatio) && isSvg(srcStr)) {
+  if (aspectRatio && Number.isFinite(aspectRatio) && isSvg(srcStr)) {
     // For SVGs, fullWidth and fullHeight can be rounded values, which would
     // cause some discrepancy between the actual aspect ratio and the aspect
-    // ratio from those values. So, for those cases, we set large width / height
-    // values to get a more precise ratio from the spacer.
+    // ratio from those values. So, for those cases, we size the spacer from
+    // the aspect ratio instead. The height isn't rounded, because even at this
+    // width rounding it changes the rendered height by a fraction of a pixel.
     spacerWidth = DEFAULT_SVG_WIDTH;
-    spacerHeight = Math.round(spacerWidth / aspectRatio);
+    spacerHeight = spacerWidth / aspectRatio;
   }
 
   const { sizes, widthDescs } = getWidths(computedDisplayWidth, fullWidth, {
     minWidth: displayMinWidth,
   });
-  const imageLoader = getImageLoader(loader);
+  const transformUrl = getImageTransform(loader, srcStr);
   const spacerSvg = `<svg width="${spacerWidth}" height="${spacerHeight}" xmlns="http://www.w3.org/2000/svg" version="1.1"/>`;
   const spacerSvgBase64 =
     // if btoa exists, use btoa, as it works in browser and in
@@ -297,7 +299,7 @@ export const PlasmicImg = React.forwardRef(function PlasmicImg(
         style={spacerStyle}
       />
       {makePicture({
-        imageLoader,
+        transformUrl,
         widthDescs,
         sizes,
         src: srcStr,
@@ -313,7 +315,7 @@ export const PlasmicImg = React.forwardRef(function PlasmicImg(
 });
 
 function makePicture(opts: {
-  imageLoader?: ImageLoader;
+  transformUrl?: ImageLoader["transformUrl"];
   widthDescs: WidthDesc[];
   sizes?: string;
   src: string;
@@ -324,11 +326,8 @@ function makePicture(opts: {
   imgProps: ImgTagProps;
   ref?: React.Ref<HTMLImageElement>;
 }) {
-  // If imageLoader is undefined, then this renders to just a normal
-  // <img />.  Else it will render to a <picture> with a <source> for
-  // webp, and srcSet/sizes set according to width requirements.
   const {
-    imageLoader,
+    transformUrl,
     widthDescs,
     src,
     quality,
@@ -341,18 +340,18 @@ function makePicture(opts: {
   } = opts;
   return (
     <picture className="__wab_picture">
-      {imageLoader && imageLoader.supportsUrl(src) && !format && (
+      {transformUrl && !format && (
         <source
           type="image/webp"
           srcSet={widthDescs
             .map(
               (wd) =>
-                `${imageLoader.transformUrl({
+                `${transformUrl({
                   src,
                   quality,
                   width: wd.width,
                   format: "webp",
-                })} ${wd.desc}`
+                })} ${wd.desc}`,
             )
             .join(", ")}
         />
@@ -363,8 +362,8 @@ function makePicture(opts: {
         className={className}
         decoding="async"
         src={
-          imageLoader && imageLoader.supportsUrl(src)
-            ? imageLoader.transformUrl({
+          transformUrl
+            ? transformUrl({
                 src,
                 quality,
                 format,
@@ -373,21 +372,21 @@ function makePicture(opts: {
             : src
         }
         srcSet={
-          imageLoader && imageLoader.supportsUrl(src)
+          transformUrl
             ? widthDescs
                 .map(
                   (wd) =>
-                    `${imageLoader.transformUrl({
+                    `${transformUrl({
                       src,
                       quality,
                       format,
                       width: wd.width,
-                    })} ${wd.desc}`
+                    })} ${wd.desc}`,
                 )
                 .join(", ")
             : undefined
         }
-        sizes={imageLoader && imageLoader.supportsUrl(src) ? sizes : undefined}
+        sizes={transformUrl ? sizes : undefined}
         style={{
           ...(style ? pick(style, "objectFit", "objectPosition") : {}),
           width: 0,
@@ -438,7 +437,7 @@ function getClosestPresetSize(width: number, fullWidth: number) {
 function getWidths(
   width: number | string | undefined,
   fullWidth: number,
-  extra?: { minWidth: string | number | undefined }
+  extra?: { minWidth: string | number | undefined },
 ): { sizes: string | undefined; widthDescs: WidthDesc[] } {
   const minWidth = extra?.minWidth;
   const pixelWidth = getPixelLength(width);
@@ -450,14 +449,14 @@ function getWidths(
         {
           width: getClosestPresetSize(
             Math.max(pixelWidth, pixelMinWidth ?? 0),
-            fullWidth
+            fullWidth,
           ),
           desc: "1x",
         },
         {
           width: getClosestPresetSize(
             Math.max(pixelWidth, pixelMinWidth ?? 0) * 2,
-            fullWidth
+            fullWidth,
           ),
           desc: "2x",
         },
@@ -468,7 +467,7 @@ function getWidths(
   // Otherwise we don't know what sizes we'll end up, so we just cap it at
   // device width.  TODO: do better!
   const usefulSizes = DEVICE_SIZES.filter(
-    (size) => !fullWidth || size < fullWidth
+    (size) => !fullWidth || size < fullWidth,
   );
   if (!!fullWidth && usefulSizes.length === 0) {
     // image fullWidth is smaller than all device sizes.  So all we can do
@@ -522,7 +521,7 @@ function getPixelLength(length: number | string | undefined) {
 function parseNumeric(val: string) {
   // Parse strings like "30", "30px", "30%", "30px /* blah blah */"
   const res = val.match(
-    /^\s*(-?(?:\d+\.\d*|\d*\.\d+|\d+))\s*([a-z]*|%)\s*(?:\/\*.*)?$/i
+    /^\s*(-?(?:\d+\.\d*|\d*\.\d+|\d+))\s*([a-z]*|%)\s*(?:\/\*.*)?$/i,
   );
   if (res == null) {
     return undefined;
@@ -534,41 +533,54 @@ function parseNumeric(val: string) {
 
 function getImageSizeData(
   width: number | undefined,
-  height: number | undefined
+  height: number | undefined,
 ) {
   const aspectRatio = width && height ? width / height : undefined;
   return {
     fullWidth: width,
     fullHeight: height,
-    aspectRatio: aspectRatio && isFinite(aspectRatio) ? aspectRatio : undefined,
+    aspectRatio:
+      aspectRatio && Number.isFinite(aspectRatio) ? aspectRatio : undefined,
   };
 }
 
-function getImageLoader(loader: "plasmic" | ImageLoader | undefined) {
-  if (loader == null) {
-    return undefined;
-  } else if (loader === "plasmic") {
-    return PLASMIC_IMAGE_LOADER;
-  } else {
-    return loader;
+function getImageTransform(
+  loader: PlasmicImgProps["loader"],
+  src: string,
+): ImageLoader["transformUrl"] | undefined {
+  if (typeof loader !== "string") {
+    return loader?.supportsUrl(src)
+      ? loader.transformUrl.bind(loader)
+      : undefined;
   }
-}
 
-function isInternalKey(src: string) {
-  return /^([a-f0-9]{32})\..{1,16}$/i.test(src);
-}
-
-const PLASMIC_IMAGE_LOADER: ImageLoader = {
-  supportsUrl: (src) => {
-    return (src.startsWith("http") || isInternalKey(src)) && !isSvg(src);
-  },
-  transformUrl: (opts) => {
+  const host =
+    loader === "plasmic" ? IMG_OPTIMIZER_HOST : loader.replace(/\/+$/, "");
+  let key = src;
+  if (/^https?:\/\//i.test(src)) {
+    try {
+      const url = new URL(src);
+      if (
+        url.hostname !== "site-assets.plasmic.app" &&
+        url.hostname !== "img.plasmic.app" &&
+        url.origin !== new URL(host).origin
+      ) {
+        return undefined;
+      }
+      key = url.pathname.split("/").pop() ?? "";
+    } catch {
+      return undefined;
+    }
+  }
+  if (!/^[a-f0-9]{32}\.[a-z0-9]{1,16}$/i.test(key) || /\.svg$/i.test(key)) {
+    return undefined;
+  }
+  return ({ width, quality, format }) => {
     const params = [
-      `src=${encodeURIComponent(opts.src)}`,
-      opts.width ? `w=${opts.width}` : undefined,
-      `q=${opts.quality ?? 75}`,
-      opts.format ? `f=${opts.format}` : undefined,
-    ].filter((x) => !!x);
-    return `${IMG_OPTIMIZER_HOST}/img-optimizer/v1/img?${params.join("&")}`;
-  },
-};
+      width ? `w=${width}` : undefined,
+      `q=${quality ?? 75}`,
+      format ? `f=${format}` : undefined,
+    ].filter(Boolean);
+    return `${host}/i/${key}?${params.join("&")}`;
+  };
+}

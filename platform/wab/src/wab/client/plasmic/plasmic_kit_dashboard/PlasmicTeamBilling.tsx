@@ -15,27 +15,51 @@ import * as React from "react";
 
 import {
   Flex as Flex__,
+  MultiChoiceArg,
+  PlasmicDataSourceContextProvider as PlasmicDataSourceContextProvider__,
+  PlasmicIcon as PlasmicIcon__,
+  PlasmicImg as PlasmicImg__,
   PlasmicLink as PlasmicLink__,
+  PlasmicPageGuard as PlasmicPageGuard__,
   SingleBooleanChoiceArg,
   SingleChoiceArg,
+  Stack as Stack__,
   StrictProps,
+  Trans as Trans__,
   classNames,
   createPlasmicElementProxy,
   deriveRenderOpts,
+  ensureGlobalVariants,
+  generateOnMutateForSpec,
   generateStateOnChangeProp,
+  generateStateOnChangePropForCodeComponents,
   generateStateValueProp,
+  get as $stateGet,
   hasVariant,
+  initializeCodeComponentStates,
+  initializePlasmicStates,
+  makeFragment,
+  omit,
+  pick,
   renderPlasmicSlot,
+  set as $stateSet,
+  useCurrentUser,
   useDollarState,
+  usePlasmicTranslator,
+  useTrigger,
+  wrapWithClassName
 } from "@plasmicapp/react-web";
-import { useDataEnv } from "@plasmicapp/react-web/lib/host";
+import {
+  DataCtxReader as DataCtxReader__,
+  useDataEnv,
+  useGlobalActions
+} from "@plasmicapp/react-web/lib/host";
 
 import FreeTrial from "../../components/FreeTrial"; // plasmic-import: p3GgKAlaQe/component
-import PriceTierPicker from "../../components/pricing/PriceTierPicker"; // plasmic-import: Xx_WsdQKli-S/component
-import Button from "../../components/widgets/Button"; // plasmic-import: SEF-sRmSoqV5c/component
 import Switch from "../../components/widgets/Switch"; // plasmic-import: b35JDgXpbiF/component
-import { _useStyleTokens } from "./PlasmicStyleTokensProvider"; // plasmic-import: ooL7EhXDmFQWnW9sxtchhE/styleTokensProvider
+import Button from "../../components/widgets/Button"; // plasmic-import: SEF-sRmSoqV5c/component
 import { _useGlobalVariants } from "./plasmic"; // plasmic-import: ooL7EhXDmFQWnW9sxtchhE/projectModule
+import { _useStyleTokens } from "./PlasmicStyleTokensProvider"; // plasmic-import: ooL7EhXDmFQWnW9sxtchhE/styleTokensProvider
 
 import "@plasmicapp/react-web/lib/plasmic.css";
 
@@ -43,8 +67,8 @@ import "../PP__plasmickit_dashboard.css"; // plasmic-import: ooL7EhXDmFQWnW9sxtc
 import sty from "./PlasmicTeamBilling.module.css"; // plasmic-import: MtL6MGlBxoy/css
 
 import ArrowRightSvgIcon from "../plasmic_kit_icons/icons/PlasmicIcon__ArrowRightSvg"; // plasmic-import: 9Jv8jb253/icon
-import ArrowUpRightSvgIcon from "../plasmic_kit_icons/icons/PlasmicIcon__ArrowUpRightSvg"; // plasmic-import: N_BtK6grX/icon
 import ChevronDownSvgIcon from "../plasmic_kit_icons/icons/PlasmicIcon__ChevronDownSvg"; // plasmic-import: xZrB9_0ir/icon
+import ArrowUpRightSvgIcon from "../plasmic_kit_icons/icons/PlasmicIcon__ArrowUpRightSvg"; // plasmic-import: N_BtK6grX/icon
 
 createPlasmicElementProxy;
 
@@ -81,12 +105,13 @@ export type PlasmicTeamBilling__OverridesType = {
   learnMore?: Flex__<"a">;
   freeTrial?: Flex__<typeof FreeTrial>;
   billingFrequencyToggle?: Flex__<typeof Switch>;
-  priceTierPicker?: Flex__<typeof PriceTierPicker>;
+  priceTierPicker?: Flex__<"div">;
+  priceTierPickerPlaceholder?: Flex__<"div">;
+  span?: Flex__<"span">;
   premiumSections?: Flex__<"div">;
   h4?: Flex__<"h4">;
   billingEmail?: Flex__<"input">;
   updateBillingEmailButton?: Flex__<typeof Button>;
-  changeSeatsButton?: Flex__<typeof Button>;
   changeCreditCardButton?: Flex__<typeof Button>;
   manageBilling?: Flex__<typeof Button>;
   cancelSubscriptionButton?: Flex__<typeof Button>;
@@ -125,7 +150,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
 
   const $props = {
     ...args,
-    ...variants,
+    ...variants
   };
 
   const $ctx = useDataEnv?.() || {};
@@ -139,32 +164,30 @@ function PlasmicTeamBilling__RenderFunc(props: {
         type: "private",
         variableType: "variant",
         initFunc: ({ $props, $state, $queries, $q, $ctx }) =>
-          $props.showBillingError,
+          $props.showBillingError
       },
       {
         path: "tier",
         type: "private",
         variableType: "variant",
-        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.tier,
+        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.tier
       },
       {
         path: "billingFrequencyToggle.isChecked",
         type: "private",
         variableType: "boolean",
-        initFunc: ({ $props, $state, $queries, $q, $ctx }) => "isChecked",
-      },
+        initFunc: ({ $props, $state, $queries, $q, $ctx }) => "isChecked"
+      }
     ],
     [$props, $ctx, $refs]
   );
-
-  const globalVariants = _useGlobalVariants();
 
   const $state = useDollarState(stateSpecs, {
     $props,
     $ctx,
     $queries: {},
     $q: {},
-    $refs,
+    $refs
   });
 
   const styleTokensClassNames = _useStyleTokens();
@@ -188,7 +211,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
             "showBillingError",
             "showBillingError"
           ),
-          [sty.roottier_free]: hasVariant($state, "tier", "free"),
+          [sty.roottier_free]: hasVariant($state, "tier", "free")
         }
       )}
     >
@@ -198,13 +221,13 @@ function PlasmicTeamBilling__RenderFunc(props: {
             $state,
             "showBillingError",
             "showBillingError"
-          ),
+          )
         })}
       >
         {renderPlasmicSlot({
           defaultContents: "ERROR: Cannot process payment",
           value: args.billingError,
-          className: classNames(sty.slotTargetBillingError),
+          className: classNames(sty.slotTargetBillingError)
         })}
       </div>
       <div
@@ -214,7 +237,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
             "showBillingError",
             "showBillingError"
           ),
-          [sty.freeBoxtier_free__ftaUxEnAp]: hasVariant($state, "tier", "free"),
+          [sty.freeBoxtier_free__ftaUxEnAp]: hasVariant($state, "tier", "free")
         })}
       >
         <div className={classNames("all", sty.freeBox__xXxvr)}>
@@ -229,7 +252,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
                     $state,
                     "showBillingError",
                     "showBillingError"
-                  ),
+                  )
                 })}
               >
                 {"Pick a plan that fits your workflow."}
@@ -258,7 +281,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
               data-plasmic-override={overrides.freeTrial}
               accountSection={true}
               className={classNames("__wab_instance", sty.freeTrial, {
-                [sty.freeTrialtier_free]: hasVariant($state, "tier", "free"),
+                [sty.freeTrialtier_free]: hasVariant($state, "tier", "free")
               })}
             />
           ) : null}
@@ -273,13 +296,13 @@ function PlasmicTeamBilling__RenderFunc(props: {
                 $state,
                 "tier",
                 "free"
-              ),
+              )
             })}
           >
             {renderPlasmicSlot({
               defaultContents: "$45/month",
               value: args.currentBill,
-              className: classNames(sty.slotTargetCurrentBill),
+              className: classNames(sty.slotTargetCurrentBill)
             })}
             <div className={classNames("all", "__wab_text", sty.text___4Yo4)}>
               {"Recurring bill"}
@@ -290,7 +313,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
               {renderPlasmicSlot({
                 defaultContents: "1",
                 value: args.seatsUsed,
-                className: classNames(sty.slotTargetSeatsUsed),
+                className: classNames(sty.slotTargetSeatsUsed)
               })}
               <div className={classNames("all", "__wab_text", sty.text__gJjIm)}>
                 {"of"}
@@ -298,7 +321,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
               {renderPlasmicSlot({
                 defaultContents: "3",
                 value: args.seatsPurchased,
-                className: classNames(sty.slotTargetSeatsPurchased),
+                className: classNames(sty.slotTargetSeatsPurchased)
               })}
               <div className={classNames("all", "__wab_text", sty.text__iz26I)}>
                 {"seats used"}
@@ -316,14 +339,14 @@ function PlasmicTeamBilling__RenderFunc(props: {
           isChecked={
             generateStateValueProp($state, [
               "billingFrequencyToggle",
-              "isChecked",
+              "isChecked"
             ]) ?? false
           }
           onChange={async (...eventArgs: any) => {
             ((...eventArgs) => {
               generateStateOnChangeProp($state, [
                 "billingFrequencyToggle",
-                "isChecked",
+                "isChecked"
               ])(eventArgs[0]);
             }).apply(null, eventArgs);
 
@@ -351,29 +374,36 @@ function PlasmicTeamBilling__RenderFunc(props: {
           </div>
         </Switch>
       </div>
-      <PriceTierPicker
+      <div
         data-plasmic-name={"priceTierPicker"}
         data-plasmic-override={overrides.priceTierPicker}
-        className={classNames("__wab_instance", sty.priceTierPicker, {
-          [sty.priceTierPickershowBillingError]: hasVariant(
-            $state,
-            "showBillingError",
-            "showBillingError"
-          ),
-          [sty.priceTierPickertier_enterprise]: hasVariant(
-            $state,
-            "tier",
-            "enterprise"
-          ),
-          [sty.priceTierPickertier_free]: hasVariant($state, "tier", "free"),
-        })}
-      />
-
+        className={classNames("all", sty.priceTierPicker)}
+      >
+        <div
+          data-plasmic-name={"priceTierPickerPlaceholder"}
+          data-plasmic-override={overrides.priceTierPickerPlaceholder}
+          className={classNames("all", sty.priceTierPickerPlaceholder)}
+        >
+          <span
+            data-plasmic-name={"span"}
+            data-plasmic-override={overrides.span}
+            className={classNames(
+              "all",
+              "span",
+              "span__ooL7E",
+              "__wab_text",
+              sty.span
+            )}
+          >
+            {"Price tier picker (rendered in code)"}
+          </span>
+        </div>
+      </div>
       <div
         data-plasmic-name={"premiumSections"}
         data-plasmic-override={overrides.premiumSections}
         className={classNames("all", sty.premiumSections, {
-          [sty.premiumSectionstier_free]: hasVariant($state, "tier", "free"),
+          [sty.premiumSectionstier_free]: hasVariant($state, "tier", "free")
         })}
       >
         <div className={classNames("all", sty.freeBox__egD9R)}>
@@ -406,7 +436,7 @@ function PlasmicTeamBilling__RenderFunc(props: {
                     sty.billingEmail
                   )}
                   placeholder={"Enter…"}
-                  ref={(ref) => {
+                  ref={ref => {
                     $refs["billingEmail"] = ref;
                   }}
                   size={1}
@@ -460,34 +490,9 @@ function PlasmicTeamBilling__RenderFunc(props: {
                   $state,
                   "tier",
                   "free"
-                ),
+                )
               })}
             >
-              <Button
-                data-plasmic-name={"changeSeatsButton"}
-                data-plasmic-override={overrides.changeSeatsButton}
-                className={classNames("__wab_instance", sty.changeSeatsButton)}
-                endIcon={
-                  <ChevronDownSvgIcon
-                    className={classNames("all", sty.svg__a4XtS)}
-                    role={"img"}
-                  />
-                }
-                size={"wide"}
-                startIcon={
-                  <ArrowRightSvgIcon
-                    className={classNames("all", sty.svg__zyBz8)}
-                    role={"img"}
-                  />
-                }
-                type={["secondary"]}
-              >
-                <div
-                  className={classNames("all", "__wab_text", sty.text__uzg1X)}
-                >
-                  {"Manage seats"}
-                </div>
-              </Button>
               <Button
                 data-plasmic-name={"changeCreditCardButton"}
                 data-plasmic-override={overrides.changeCreditCardButton}
@@ -570,36 +575,37 @@ const PlasmicDescendants = {
     "freeTrial",
     "billingFrequencyToggle",
     "priceTierPicker",
+    "priceTierPickerPlaceholder",
+    "span",
     "premiumSections",
     "h4",
     "billingEmail",
     "updateBillingEmailButton",
-    "changeSeatsButton",
     "changeCreditCardButton",
     "manageBilling",
-    "cancelSubscriptionButton",
+    "cancelSubscriptionButton"
   ],
   learnMore: ["learnMore"],
   freeTrial: ["freeTrial"],
   billingFrequencyToggle: ["billingFrequencyToggle"],
-  priceTierPicker: ["priceTierPicker"],
+  priceTierPicker: ["priceTierPicker", "priceTierPickerPlaceholder", "span"],
+  priceTierPickerPlaceholder: ["priceTierPickerPlaceholder", "span"],
+  span: ["span"],
   premiumSections: [
     "premiumSections",
     "h4",
     "billingEmail",
     "updateBillingEmailButton",
-    "changeSeatsButton",
     "changeCreditCardButton",
     "manageBilling",
-    "cancelSubscriptionButton",
+    "cancelSubscriptionButton"
   ],
   h4: ["h4"],
   billingEmail: ["billingEmail"],
   updateBillingEmailButton: ["updateBillingEmailButton"],
-  changeSeatsButton: ["changeSeatsButton"],
   changeCreditCardButton: ["changeCreditCardButton"],
   manageBilling: ["manageBilling"],
-  cancelSubscriptionButton: ["cancelSubscriptionButton"],
+  cancelSubscriptionButton: ["cancelSubscriptionButton"]
 } as const;
 type NodeNameType = keyof typeof PlasmicDescendants;
 type DescendantsType<T extends NodeNameType> =
@@ -609,12 +615,13 @@ type NodeDefaultElementType = {
   learnMore: "a";
   freeTrial: typeof FreeTrial;
   billingFrequencyToggle: typeof Switch;
-  priceTierPicker: typeof PriceTierPicker;
+  priceTierPicker: "div";
+  priceTierPickerPlaceholder: "div";
+  span: "span";
   premiumSections: "div";
   h4: "h4";
   billingEmail: "input";
   updateBillingEmailButton: typeof Button;
-  changeSeatsButton: typeof Button;
   changeCreditCardButton: typeof Button;
   manageBilling: typeof Button;
   cancelSubscriptionButton: typeof Button;
@@ -631,8 +638,9 @@ type NodeComponentProps<T extends NodeNameType> =
     variants?: PlasmicTeamBilling__VariantsArgs;
     args?: PlasmicTeamBilling__ArgsType;
     overrides?: NodeOverridesType<T>;
-  } & // Specify variants directly as props
-  Omit<PlasmicTeamBilling__VariantsArgs, ReservedPropsType> &
+  } &
+    // Specify variants directly as props
+    Omit<PlasmicTeamBilling__VariantsArgs, ReservedPropsType> &
     // Specify args directly as props
     Omit<PlasmicTeamBilling__ArgsType, ReservedPropsType> &
     // Specify overrides for each element directly as props
@@ -657,7 +665,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
           name: nodeName,
           descendantNames: PlasmicDescendants[nodeName],
           internalArgPropNames: PlasmicTeamBilling__ArgProps,
-          internalVariantPropNames: PlasmicTeamBilling__VariantProps,
+          internalVariantPropNames: PlasmicTeamBilling__VariantProps
         }),
       [props, nodeName]
     );
@@ -665,7 +673,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
       variants,
       args,
       overrides,
-      forNode: nodeName,
+      forNode: nodeName
     });
   };
   if (nodeName === "root") {
@@ -685,18 +693,19 @@ export const PlasmicTeamBilling = Object.assign(
     freeTrial: makeNodeComponent("freeTrial"),
     billingFrequencyToggle: makeNodeComponent("billingFrequencyToggle"),
     priceTierPicker: makeNodeComponent("priceTierPicker"),
+    priceTierPickerPlaceholder: makeNodeComponent("priceTierPickerPlaceholder"),
+    span: makeNodeComponent("span"),
     premiumSections: makeNodeComponent("premiumSections"),
     h4: makeNodeComponent("h4"),
     billingEmail: makeNodeComponent("billingEmail"),
     updateBillingEmailButton: makeNodeComponent("updateBillingEmailButton"),
-    changeSeatsButton: makeNodeComponent("changeSeatsButton"),
     changeCreditCardButton: makeNodeComponent("changeCreditCardButton"),
     manageBilling: makeNodeComponent("manageBilling"),
     cancelSubscriptionButton: makeNodeComponent("cancelSubscriptionButton"),
 
     // Metadata about props expected for PlasmicTeamBilling
     internalVariantProps: PlasmicTeamBilling__VariantProps,
-    internalArgProps: PlasmicTeamBilling__ArgProps,
+    internalArgProps: PlasmicTeamBilling__ArgProps
   }
 );
 

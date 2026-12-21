@@ -3,7 +3,7 @@ import { test } from "../fixtures/test";
 
 import bundles from "../bundles";
 import { TextInteractionsArena } from "../models/arenas/text-interactions";
-import { goToProject } from "../utils/studio-utils";
+import { clickInCanvas, goToProject } from "../utils/studio-utils";
 
 const BUNDLE_NAME = "state-management";
 
@@ -19,7 +19,7 @@ test.describe("state-management-text-interactions", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -31,7 +31,7 @@ test.describe("state-management-text-interactions", () => {
     await models.studio.switchArena("text interactions");
     const arena = await TextInteractionsArena.init(page);
     //WHEN
-    await arena.setToButton.click({ force: true });
+    await clickInCanvas(arena.setToButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -45,7 +45,7 @@ test.describe("state-management-text-interactions", () => {
       },
     ]);
 
-    await arena.clearButton.click({ force: true });
+    await clickInCanvas(arena.clearButton);
     await models.studio.rightPanel.switchToSettingsTab();
     await page.waitForTimeout(300);
     await models.studio.rightPanel.addComplexInteraction("onClick", [
@@ -64,7 +64,7 @@ test.describe("state-management-text-interactions", () => {
       await expect(liveFrame.getByText("hello")).toBeVisible();
       await liveFrame.getByRole("button", { name: 'Set to "goodbye"' }).click();
       await expect(
-        liveFrame.getByText("goodbye", { exact: true })
+        liveFrame.getByText("goodbye", { exact: true }),
       ).toBeVisible();
       await liveFrame.getByRole("button", { name: "Clear" }).click();
       await expect(liveFrame.getByText("undefined")).toBeVisible();

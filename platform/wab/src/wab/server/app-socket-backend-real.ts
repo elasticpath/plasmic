@@ -14,7 +14,11 @@
  *
  * Runs on port 3020 or SOCKET_PORT.
  */
+<<<<<<< HEAD
 import "@/wab/server/instrument";
+=======
+
+>>>>>>> upstream/master
 import {
   addLoggingMiddleware,
   addPromMetricsMiddleware,
@@ -24,6 +28,7 @@ import {
   ensureDbConnections,
   maybeMigrateDatabase,
 } from "@/wab/server/db/DbCon";
+import "@/wab/server/observability/setup";
 import { trackPostgresPool } from "@/wab/server/promstats";
 import { InitSocket } from "@/wab/server/routes/init-socket";
 import { ProjectsSocket } from "@/wab/server/routes/projects-socket";

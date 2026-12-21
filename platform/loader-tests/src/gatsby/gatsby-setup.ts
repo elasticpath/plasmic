@@ -1,9 +1,3 @@
-import { ExecaChildProcess } from "execa";
-import fs from "fs";
-import { copySync } from "fs-extra";
-import getPort from "get-port";
-import path from "path";
-import tmp from "tmp";
 import { getEnvVar } from "../env";
 import { GatsbyEnv, ProjectContext } from "../playwright-tests/setup-utils";
 import {
@@ -12,6 +6,12 @@ import {
   waitUntilServerDown,
   waitUntilServerUp,
 } from "../utils";
+import { ExecaChildProcess } from "execa";
+import fs from "fs";
+import { copySync } from "fs-extra";
+import getPort from "get-port";
+import path from "path";
+import tmp from "tmp";
 
 export interface GatsbyContext {
   projectId: string;
@@ -30,7 +30,7 @@ export async function setupGatsby(opts: {
   const { bundleFile, projectName } = opts;
   const { projectId, projectToken } = await uploadProject(
     bundleFile,
-    projectName
+    projectName,
   );
   const { name: tmpdir, removeCallback: tmpdirCleanup } = tmp.dirSync({
     unsafeCleanup: true,
@@ -47,7 +47,7 @@ export async function setupGatsby(opts: {
       type: "gatsby",
       template: opts.template,
     },
-    tmpdir
+    tmpdir,
   );
 
   return {
@@ -88,7 +88,7 @@ export async function teardownGatsbyServer(ctx: {
 export async function setupGatsbyServer(
   project: ProjectContext,
   env: GatsbyEnv,
-  tmpdir: string
+  tmpdir: string,
 ) {
   const template = env.template ?? "template";
   const templateDir = path.resolve(path.join(__dirname, template));
@@ -105,11 +105,11 @@ export async function setupGatsbyServer(
 
   await runCommand(
     `pnpm install --frozen-lockfile --store-dir "${cacheDir}"`,
-    pnpmOptions
+    pnpmOptions,
   );
   await runCommand(
     `pnpm update @plasmicapp/loader-gatsby --latest --store-dir "${cacheDir}"`,
-    pnpmOptions
+    pnpmOptions,
   );
 
   const codegenHost = getEnvVar("WAB_HOST");
@@ -123,10 +123,20 @@ export async function setupGatsbyServer(
         },
       ],
       host: codegenHost,
-    })
+    }),
   );
 
-  await runCommand(`pnpm run build`, { dir: tmpdir });
+  // Gatsby resolves its runtime imports from .cache through its own package
+  // only when NODE_PATH matches /node_modules[/\\]\.pnpm/. pnpm 11's bin
+  // shims set such a NODE_PATH, but pnpm 12's write `node_modules/.bin/../.pnpm`,
+  // which doesn't match, and then webpack can't resolve mitt, gatsby-link etc.
+  // The shims keep an existing NODE_PATH, so set a matching one here.
+  await runCommand(`pnpm run build`, {
+    dir: tmpdir,
+    env: {
+      NODE_PATH: path.join(tmpdir, "node_modules", ".pnpm", "node_modules"),
+    },
+  });
 
   const port = await getPort();
   const server = runCommand(`./node_modules/.bin/gatsby serve --port ${port}`, {

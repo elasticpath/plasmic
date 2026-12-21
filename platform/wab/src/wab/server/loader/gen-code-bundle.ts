@@ -1,17 +1,27 @@
+import { getSerializableConnectionOptions } from "@/wab/server/db/DbCon";
 import { DbMgr } from "@/wab/server/db/DbMgr";
+import { LoaderBundleOutput } from "@/wab/server/loader/module-bundler";
 import {
-  extractProjectId,
-  mkVersionToSync,
+  isRevisionToSync,
+  makeRevisionSpec,
+  mkRevisionToSync,
+  parseProjectIdSpec,
   resolveProjectDeps,
   VersionToSync,
 } from "@/wab/server/loader/resolve-projects";
-import { logger } from "@/wab/server/observability";
+import { logger, withSpan } from "@/wab/server/observability";
 import {
   loaderBundleCacheCounter,
+  LoaderCacheKind,
   loaderCodegenCacheCounter,
 } from "@/wab/server/promstats";
+<<<<<<< HEAD
 import { withSpan, withTimeSpent } from "@/wab/server/util/apm-util";
 import {
+=======
+import {
+  hasS3CacheEntry,
+>>>>>>> upstream/master
   tryGetS3CacheEntry,
   upsertS3CacheEntry,
 } from "@/wab/server/util/s3-util";
@@ -28,7 +38,6 @@ import { unzip3 } from "@/wab/shared/collections";
 import { tuple } from "@/wab/shared/common";
 import { LocalizationKeyScheme } from "@/wab/shared/localization";
 import { createHash } from "crypto";
-import { getConnection } from "typeorm";
 
 /**
  * This is used for busting codegen caches.  You should increment this number if
@@ -48,8 +57,9 @@ import { getConnection } from "typeorm";
  * 20 - style token overrides
  * 21 - cached outputs with appDir=true include removed imports
  * 22 - placeholder render modules and css are no longer emitted for non-hostless code components
+ * 23 - normalize invalid code component identifiers in loader output
  */
-export const LOADER_CACHE_BUST = "22";
+export const LOADER_CACHE_BUST = "23";
 
 /**
  * This represents the version of the loader API wire format; should reflect the
@@ -78,14 +88,24 @@ export async function genPublishedLoaderCodeBundle(
     i18nKeyScheme: LocalizationKeyScheme | undefined;
     i18nTagPrefix: string | undefined;
     skipHead?: boolean;
-  }
+  },
 ) {
   const { projectVersions } = opts;
 
+<<<<<<< HEAD
   // EP: Fast path — check S3 for a pre-built bundle before any dep resolution
   // or DB work. Returns early on a warm hit; falls through on miss.
   const cachedBundle = await tryGetCachedPublishedBundle(projectVersions, opts);
   if (cachedBundle !== null) {
+=======
+  const buildOpts = {
+    ...opts,
+    mode: "production" as const,
+    kind: "published" as const,
+  };
+  const cachedBundle = await tryGetCachedBundle(buildOpts);
+  if (cachedBundle) {
+>>>>>>> upstream/master
     return cachedBundle;
   }
 
@@ -95,6 +115,7 @@ export async function genPublishedLoaderCodeBundle(
       ...(await resolveProjectDeps(dbMgr, projectVersions)),
       ...projectVersions,
     }),
+<<<<<<< HEAD
     undefined,
     {
       project_count: Object.keys(projectVersions).length,
@@ -103,96 +124,106 @@ export async function genPublishedLoaderCodeBundle(
         ([id, v]) => `${id}@${v.version}`
       ),
     }
+=======
+    `Project versions ${JSON.stringify(projectVersions)}`,
+>>>>>>> upstream/master
   );
 
   await ensureDevFlags(dbMgr);
 
   return await genLoaderCodeBundleForProjectVersions(
-    dbMgr,
     allProjectVersions,
     pool,
-    {
-      source: opts.source,
-      platform: opts.platform,
-      platformOptions: opts.platformOptions,
-      loaderVersion: opts.loaderVersion,
-      browserOnly: opts.browserOnly,
-      mode: "production",
-      i18nKeyScheme: opts.i18nKeyScheme,
-      i18nTagPrefix: opts.i18nTagPrefix,
-      skipHead: opts.skipHead,
-    }
+    buildOpts,
   );
 }
 
-export async function genLatestLoaderCodeBundle(
-  dbMgr: DbMgr,
-  pool: PlasmicWorkerPool,
-  opts: {
-    source: "prefill" | "live";
-    platform?: string;
-    platformOptions: ExportPlatformOptions;
-    projectIdsBranches: { id: string; branchName: string | undefined }[];
-    loaderVersion: number;
-    browserOnly: boolean;
-    i18nKeyScheme: LocalizationKeyScheme | undefined;
-    i18nTagPrefix: string | undefined;
-    skipHead?: boolean;
-  }
-) {
-  const projectIdsBranches = opts.projectIdsBranches;
+interface RevisionBundleOptions extends ExportOptsInputs {
+  source: "live";
+  projectRevisions: Record<string, string>;
+  browserOnly: boolean;
+}
 
-  const projectVersions = Object.fromEntries(
-    projectIdsBranches.map(({ id, branchName }) => {
-      return [id, mkVersionToSync(branchName ?? "latest")];
-    })
+function revisionBundleOptions(opts: RevisionBundleOptions) {
+  const projectVersions: Record<string, VersionToSync> = Object.fromEntries(
+    Object.entries(opts.projectRevisions).map(([projectId, revisionId]) => [
+      projectId,
+      mkRevisionToSync(revisionId),
+    ]),
   );
 
-  const allProjectVersions = {
-    // Get the resolved deps from seed projectIds
-    ...(await resolveProjectDeps(dbMgr, projectVersions)),
-
-    // The seed projectIds themselves should be "latest" or a branchName
-    ...projectVersions,
+  return {
+    ...opts,
+    projectVersions,
+    mode: "development" as const,
+    kind: "revision" as const,
   };
+}
+
+export async function hasRevisionLoaderBundle(opts: RevisionBundleOptions) {
+  const exportOpts = makeExportOpts(opts);
+  const key = makeBundleBucketPath({
+    ...revisionBundleOptions(opts),
+    platform: exportOpts.platform,
+    exportOpts,
+  });
+  return hasS3CacheEntry({
+    bucket: LOADER_ASSETS_BUCKET,
+    key,
+    timeoutMs: 5000,
+  });
+}
+
+export async function genRevisionLoaderCodeBundle(
+  dbMgr: DbMgr,
+  pool: PlasmicWorkerPool,
+  opts: RevisionBundleOptions,
+  fresh = false,
+) {
+  const buildOpts = revisionBundleOptions(opts);
+  if (!fresh) {
+    const cached = await tryGetCachedBundle(buildOpts);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const { projectVersions } = buildOpts;
+  const allProjectVersions = await withSpan(
+    "loader-resolve-deps",
+    async () => ({
+      ...(await resolveProjectDeps(dbMgr, projectVersions)),
+      ...projectVersions,
+    }),
+    `Project revisions ${JSON.stringify(opts.projectRevisions)}`,
+  );
 
   await ensureDevFlags(dbMgr);
 
-  return await genLoaderCodeBundleForProjectVersions(
-    dbMgr,
-    allProjectVersions,
-    pool,
-    {
-      source: opts.source,
-      platform: opts.platform,
-      platformOptions: opts.platformOptions,
-      loaderVersion: opts.loaderVersion,
-      browserOnly: opts.browserOnly,
-      // Use development build for fastest response
-      mode: "development",
-      i18nKeyScheme: opts.i18nKeyScheme,
-      i18nTagPrefix: opts.i18nTagPrefix,
-      skipHead: opts.skipHead,
-    }
-  );
+  return await genLoaderCodeBundleForProjectVersions(allProjectVersions, pool, {
+    ...buildOpts,
+    fresh,
+  });
 }
 
 async function genLoaderCodeBundleForProjectVersions(
-  dbMgr: DbMgr,
   projectVersions: Record<string, VersionToSync>,
   pool: PlasmicWorkerPool,
   opts: {
     source: "prefill" | "live";
     platform?: string;
     platformOptions: ExportPlatformOptions;
-    mode: "production" | "development";
+    mode: BundleKeyMode;
+    kind: LoaderCacheKind;
+    fresh?: boolean;
     loaderVersion: number;
     browserOnly: boolean;
     i18nKeyScheme?: LocalizationKeyScheme;
     i18nTagPrefix: string | undefined;
     skipHead?: boolean;
-  }
+  },
 ) {
+<<<<<<< HEAD
   const exportOpts = makeExportOpts(opts); // EP: extracted helper
 
   const codegenProject = async (
@@ -201,13 +232,20 @@ async function genLoaderCodeBundleForProjectVersions(
     indirect: boolean
   ) => {
     const pendingCodegen = pool.exec("codegen", [
+=======
+  const exportOpts = makeExportOpts(opts);
+
+  const codegenProject = async (projectId: string, v: VersionToSync) => {
+    const res = await pool.exec("codegen", [
+>>>>>>> upstream/master
       {
         scheme: "blackbox",
-        connectionOptions: getConnection().options,
+        connectionOptions: getSerializableConnectionOptions(),
         projectId,
         exportOpts: exportOpts,
-        maybeVersionOrTag: version,
-        indirect,
+        maybeVersionOrTag: v.version,
+        revisionId: v.revisionId,
+        indirect: v.indirect,
         skipChecksums: true,
       },
     ]);
@@ -228,6 +266,7 @@ async function genLoaderCodeBundleForProjectVersions(
       async () =>
         await Promise.all(
           Object.entries(projectVersions).map(async ([projectId, v]) => {
+<<<<<<< HEAD
             const branches = await dbMgr.listBranchesForProject(
               projectId as ProjectId
             );
@@ -248,11 +287,14 @@ async function genLoaderCodeBundleForProjectVersions(
                 duration_ms: spentTime,
               });
               return result;
+=======
+            if (opts.fresh) {
+              return await codegenProject(projectId, v);
+>>>>>>> upstream/master
             } else {
               const codegenKey = makeCodegenBucketPath({
                 projectId,
-                version: v.version,
-                indirect: v.indirect,
+                version: v,
                 exportOpts,
               });
               const { data: codegenResult, cacheHit: codegenCacheHit } =
@@ -260,11 +302,12 @@ async function genLoaderCodeBundleForProjectVersions(
                   [
                     CachedCodegenOutputBundle,
                     Record<string, string[]>,
-                    ComponentReference[]
+                    ComponentReference[],
                   ]
                 >({
                   bucket: LOADER_ASSETS_BUCKET,
                   key: codegenKey,
+<<<<<<< HEAD
                   compute: async () => {
                     const { result, spentTime } = await withTimeSpent(() =>
                       codegenProject(projectId, v.version, v.indirect)
@@ -277,22 +320,27 @@ async function genLoaderCodeBundleForProjectVersions(
                     });
                     return result;
                   },
+=======
+                  compute: async () => await codegenProject(projectId, v),
+>>>>>>> upstream/master
                   serialize: (obj) => JSON.stringify(obj),
                   deserialize: (str) => JSON.parse(str),
                 });
               loaderCodegenCacheCounter.inc({
                 result: codegenCacheHit ? "hit" : "miss",
                 source: opts.source,
+                kind: opts.kind,
               });
               if (!codegenCacheHit && opts.source === "live") {
-                logger().info(
-                  `Loader codegen cache miss for live request: ${codegenKey}`
+                logger.info(
+                  `Loader codegen cache miss for live request: ${codegenKey}`,
                 );
               }
               return codegenResult;
             }
-          })
+          }),
         ),
+<<<<<<< HEAD
       undefined,
       {
         platform: opts.platform,
@@ -302,11 +350,18 @@ async function genLoaderCodeBundleForProjectVersions(
         project_versions: JSON.stringify(projectVersions),
       }
     )
+=======
+      `Projects ${JSON.stringify({
+        ...projectVersions,
+        loaderVersion: opts.loaderVersion,
+      })}`,
+    ),
+>>>>>>> upstream/master
   );
 
   const mergedComponentDeps: Record<string, string[]> = Object.assign(
     {},
-    ...componentDeps
+    ...componentDeps,
   );
 
   const bundleProjects = async () => {
@@ -326,27 +381,13 @@ async function genLoaderCodeBundleForProjectVersions(
   const result = await withSpan(
     "loader-bundle",
     async () => {
-      if (
-        opts.mode === "production" &&
-        (
-          await Promise.all(
-            Object.entries(projectVersions).map(async ([p, v]) => {
-              const branches = await dbMgr.listBranchesForProject(
-                p as ProjectId
-              );
-              const versionIsBranchName = !!branches.find(
-                (branch) => branch.name === v.version
-              );
-              return v.version !== "latest" && !versionIsBranchName;
-            })
-          )
-        ).every((x) => x)
-      ) {
+      if (!opts.fresh) {
         const bundleKey = makeBundleBucketPath({
           projectVersions,
           platform: exportOpts.platform,
           loaderVersion: opts.loaderVersion,
           browserOnly: opts.browserOnly,
+          mode: opts.mode,
           exportOpts,
         });
         const { data: bundle, cacheHit: bundleCacheHit } =
@@ -360,18 +401,19 @@ async function genLoaderCodeBundleForProjectVersions(
         loaderBundleCacheCounter.inc({
           result: bundleCacheHit ? "hit" : "miss",
           source: opts.source,
+          kind: opts.kind,
         });
         if (!bundleCacheHit && opts.source === "live") {
-          logger().info(
-            `Loader bundle cache miss for live request: ${bundleKey}`
+          logger.info(
+            `Loader bundle cache miss for live request: ${bundleKey}`,
           );
         }
-        bundle.bundleKey = bundleKey;
-        return bundle;
+        return withBundleKey(bundle, bundleKey, opts.mode);
       } else {
         return await bundleProjects();
       }
     },
+<<<<<<< HEAD
     undefined,
     {
       platform: opts.platform,
@@ -384,6 +426,12 @@ async function genLoaderCodeBundleForProjectVersions(
         ([id, v]) => `${id}@${v.version}`
       ),
     }
+=======
+    `Projects ${JSON.stringify({
+      ...projectVersions,
+      loaderVersion: opts.loaderVersion,
+    })}`,
+>>>>>>> upstream/master
   );
   return result;
 }
@@ -412,6 +460,7 @@ export const LOADER_CODEGEN_OPTS_DEFAULTS: ExportOpts = {
   targetEnv: "loader",
 };
 
+<<<<<<< HEAD
 // EP: extracted from duplicate inline blocks in genPublishedLoaderCodeBundle
 // and genLoaderCodeBundleForProjectVersions.
 function makeExportOpts(opts: {
@@ -475,42 +524,158 @@ async function tryGetCachedPublishedBundle(
   return null;
 }
 
+=======
+/** Indirect dependencies omit page components, so their codegen needs a separate key. */
+>>>>>>> upstream/master
 function makeCodegenBucketPath(opts: {
   projectId: string;
-  version: string;
-  // affects whether page components are included; is not indirect, no page components
-  indirect: boolean;
+  version: VersionToSync;
   exportOpts: ExportOpts;
 }) {
-  return `codegen/cb=${LOADER_CACHE_BUST}/pid=${opts.projectId}/v=${
-    opts.version
-  }/indirect=${opts.indirect}/opts=${makeExportOptsKey(opts.exportOpts)}`;
+  const { version } = opts;
+  const versionPart = isRevisionToSync(version)
+    ? `rev=${version.revisionId}`
+    : `v=${version.version}`;
+  return `codegen/cb=${LOADER_CACHE_BUST}/pid=${
+    opts.projectId
+  }/${versionPart}/indirect=${version.indirect}/opts=${makeExportOptsKey(
+    opts.exportOpts,
+  )}`;
 }
+
+const MAX_BUNDLE_KEY_BYTES = 1024;
 
 function makeBundleBucketPath(opts: {
   projectVersions: Record<string, VersionToSync>;
   platform: string;
   loaderVersion: number;
   browserOnly: boolean;
+  mode: BundleKeyMode;
   exportOpts: ExportOpts;
 }) {
   const projectSpecs = Object.entries(opts.projectVersions)
     .filter(([_, v]) => !v.indirect)
-    .map(([p, v]) => `${p}@${v.version}`)
-    .sort();
-  const key = `bundle/cb=${LOADER_CACHE_BUST}/loaderVersion=${
-    opts.loaderVersion
-  }/ps=${projectSpecs.join(",")}/platform=${
-    opts.platform
-  }/browserOnly=${!!opts.browserOnly}/opts=${makeExportOptsKey(
-    opts.exportOpts
-  )}`;
+    .map(([p, v]) =>
+      isRevisionToSync(v)
+        ? makeRevisionSpec(p, v.revisionId)
+        : `${p}@${v.version}`,
+    );
+  const key = formatBundleKey({
+    cacheBust: LOADER_CACHE_BUST,
+    mode: opts.mode,
+    loaderVersion: opts.loaderVersion,
+    projectSpecs,
+    platform: opts.platform,
+    browserOnly: !!opts.browserOnly,
+    exportOptsHash: makeExportOptsKey(opts.exportOpts),
+  });
+  // Revision bundles never expose a chunk key. Keep ordinary keys readable.
+  if (
+    opts.mode === "development" &&
+    Buffer.byteLength(key) > MAX_BUNDLE_KEY_BYTES
+  ) {
+    return `bundle/mode=development/sha256=${createHash("sha256").update(key).digest("hex")}`;
+  }
   return key;
 }
 
-export function extractBundleKeyProjectIds(bundleKey: string): ProjectId[] {
-  const ps = bundleKey.split("/ps=")[1].split("/")[0];
-  return ps.split(",").map(extractProjectId);
+type BundleKeyMode = "production" | "development";
+
+interface BundleKeyFields {
+  cacheBust: string;
+  mode: BundleKeyMode;
+  loaderVersion: number;
+  projectSpecs: string[];
+  platform: string;
+  browserOnly: boolean;
+  exportOptsHash: string;
+}
+
+function formatBundleKey(fields: BundleKeyFields) {
+  const projects = [...fields.projectSpecs].sort().join(",");
+  const modePart = fields.mode === "production" ? "" : `/mode=${fields.mode}`;
+  return `bundle/cb=${fields.cacheBust}${modePart}/loaderVersion=${
+    fields.loaderVersion
+  }/ps=${projects}/platform=${
+    fields.platform
+  }/browserOnly=${fields.browserOnly}/opts=${fields.exportOptsHash}`;
+}
+
+function parseBundleKey(bundleKey: string) {
+  if (Buffer.byteLength(bundleKey) > MAX_BUNDLE_KEY_BYTES) {
+    return null;
+  }
+  const [root, ...segments] = bundleKey.split("/");
+  if (root !== "bundle") {
+    return null;
+  }
+  const values = new Map<string, string>();
+  for (const segment of segments) {
+    const eq = segment.indexOf("=");
+    if (eq < 0) {
+      return null;
+    }
+    values.set(segment.slice(0, eq), segment.slice(eq + 1));
+  }
+
+  const cacheBust = values.get("cb");
+  const mode = values.get("mode") ?? "production";
+  const loaderVersion = values.get("loaderVersion");
+  const projectSpecs = values.get("ps")?.split(",");
+  const platform = values.get("platform");
+  const browserOnly = values.get("browserOnly");
+  const exportOptsHash = values.get("opts");
+  if (
+    !cacheBust ||
+    !/^(0|[1-9]\d*)$/.test(cacheBust) ||
+    (mode !== "production" && mode !== "development") ||
+    !loaderVersion ||
+    !/^\d+$/.test(loaderVersion) ||
+    !projectSpecs ||
+    !platform ||
+    !["react", "nextjs", "gatsby", "tanstack"].includes(platform) ||
+    (browserOnly !== "true" && browserOnly !== "false") ||
+    !exportOptsHash ||
+    !/^[a-f0-9]{64}$/.test(exportOptsHash)
+  ) {
+    return null;
+  }
+
+  const projectIds = new Set<ProjectId>();
+  for (const spec of projectSpecs) {
+    const { projectId, version, tag } = parseProjectIdSpec(spec);
+    if (
+      !/^[\w-]+@[\w.+:-]+$/.test(spec) ||
+      (!version && !/^rev:[\w-]+$/.test(tag ?? "")) ||
+      projectIds.has(projectId)
+    ) {
+      return null;
+    }
+    projectIds.add(projectId);
+  }
+
+  const fields: BundleKeyFields = {
+    cacheBust,
+    mode,
+    loaderVersion: Number(loaderVersion),
+    projectSpecs,
+    platform,
+    browserOnly: browserOnly === "true",
+    exportOptsHash,
+  };
+  // Round-trip to reject extra, duplicate, or out-of-order segments.
+  return formatBundleKey(fields) === bundleKey ? { mode, projectIds } : null;
+}
+
+export function isChunkableBundleKey(bundleKey: string) {
+  return parseBundleKey(bundleKey)?.mode === "production";
+}
+
+export function extractBundleKeyProjectIds(
+  bundleKey: string,
+): ProjectId[] | null {
+  const key = parseBundleKey(bundleKey);
+  return key ? [...key.projectIds] : null;
 }
 
 function makeExportOptsKey(opts: ExportOpts) {
@@ -520,6 +685,88 @@ function makeExportOptsKey(opts: ExportOpts) {
   return createHash("sha256").update(str).digest("hex");
 }
 
+/** The subset of the loader options that feed into the codegen `ExportOpts`. */
+interface ExportOptsInputs {
+  platform?: string;
+  platformOptions: ExportPlatformOptions;
+  loaderVersion: number;
+  i18nKeyScheme?: LocalizationKeyScheme;
+  i18nTagPrefix: string | undefined;
+  skipHead?: boolean;
+}
+
+function makeExportOpts(opts: ExportOptsInputs): ExportOpts {
+  return {
+    ...LOADER_CODEGEN_OPTS_DEFAULTS,
+    platform: (opts.platform ??
+      LOADER_CODEGEN_OPTS_DEFAULTS.platform) as ExportOpts["platform"],
+    platformOptions: opts.platformOptions,
+    useComponentSubstitutionApi: true,
+    useGlobalVariantsSubstitutionApi: true,
+    useCodeComponentHelpersRegistry: opts.loaderVersion >= 10 ? true : false,
+    ...(opts.i18nKeyScheme && {
+      localization: {
+        keyScheme: opts.i18nKeyScheme ?? "content",
+        tagPrefix: opts.i18nTagPrefix,
+      },
+    }),
+    skipHead: opts.skipHead,
+  };
+}
+
+/** The SDK uses bundleKey to request chunks from the public /chunks route. */
+function withBundleKey(
+  bundle: LoaderBundleOutput,
+  bundleKey: string,
+  mode: BundleKeyMode,
+) {
+  if (mode === "production") {
+    bundle.bundleKey = bundleKey;
+  }
+  return bundle;
+}
+
+/** Probe pinned versions before resolving dependencies or scheduling codegen. */
+async function tryGetCachedBundle(
+  opts: ExportOptsInputs & {
+    source: "prefill" | "live";
+    projectVersions: Record<string, VersionToSync>;
+    browserOnly: boolean;
+    mode: BundleKeyMode;
+    kind: LoaderCacheKind;
+  },
+): Promise<LoaderBundleOutput | null> {
+  const exportOpts = makeExportOpts(opts);
+  const bundleKey = makeBundleBucketPath({
+    projectVersions: opts.projectVersions,
+    platform: exportOpts.platform,
+    loaderVersion: opts.loaderVersion,
+    browserOnly: opts.browserOnly,
+    mode: opts.mode,
+    exportOpts,
+  });
+  const cached = await withSpan("loader-bundle-cache-probe", async () =>
+    tryGetS3CacheEntry<LoaderBundleOutput>({
+      bucket: LOADER_ASSETS_BUCKET,
+      key: bundleKey,
+      deserialize: (str) => JSON.parse(str),
+    }),
+  );
+  if (!cached) {
+    // Leave the miss to be counted by the upsertS3CacheEntry call downstream,
+    // which probes the same key again before computing.
+    return null;
+  }
+  loaderBundleCacheCounter.inc({
+    result: "hit",
+    source: opts.source,
+    kind: opts.kind,
+  });
+  return withBundleKey(cached, bundleKey, opts.mode);
+}
+
 export const _testonly = {
   makeBundleBucketPath,
+  makeCodegenBucketPath,
+  makeExportOpts,
 };

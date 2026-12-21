@@ -2,6 +2,7 @@
   Forked from https://github.com/vercel/commerce/tree/main/packages/swell/src
   Changes: None
 */
+
 import type {
   HookFetcherContext,
   MutationHookContext,
@@ -40,17 +41,19 @@ export const handler = {
 
     return checkoutToCart(response);
   },
-  useHook: ({ fetch }: MutationHookContext<RemoveItemHook>) => () => {
-    const { mutate } = useCart();
+  useHook:
+    ({ fetch }: MutationHookContext<RemoveItemHook>) =>
+    () => {
+      const { mutate } = useCart();
 
-    return useCallback(
-      async function removeItem(input: { id: string }) {
-        const data = await fetch({ input: { itemId: input.id } });
-        await mutate(data, false);
+      return useCallback(
+        async function removeItem(input: { id: string }) {
+          const data = await fetch({ input: { itemId: input.id } });
+          await mutate(data, false);
 
-        return data;
-      },
-      [fetch, mutate]
-    );
-  },
+          return data;
+        },
+        [fetch, mutate],
+      );
+    },
 };

@@ -1,3 +1,7 @@
+import type { AssetModule, CodeModule } from "./runtime-types";
+
+export type { AssetModule, CodeModule };
+
 export interface ComponentMeta {
   id: string;
   usedComponents: string[];
@@ -121,19 +125,6 @@ export interface LoaderBundleOutput extends ApiLoaderBundleOutput {
   filteredIds: Record<string, string[]>;
 }
 
-export interface CodeModule {
-  fileName: string;
-  code: string;
-  imports: string[];
-  type: "code";
-}
-
-export interface AssetModule {
-  fileName: string;
-  source: string;
-  type: "asset";
-}
-
 const VERSION = "10";
 
 export const isBrowser =
@@ -142,7 +133,7 @@ export const isBrowser =
   typeof window.document !== "undefined";
 
 export function transformApiLoaderBundleOutput(
-  bundle: ApiLoaderBundleOutput
+  bundle: ApiLoaderBundleOutput,
 ): LoaderBundleOutput {
   return {
     ...bundle,
@@ -150,8 +141,9 @@ export function transformApiLoaderBundleOutput(
   };
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
+
 export class Api {
-  private readonly apiHost: string;
   private readonly cdnHost: string;
   private fetch: typeof globalThis.fetch;
 
@@ -166,15 +158,12 @@ export class Api {
     private opts: {
       projects: { id: string; token: string }[];
       host?: string;
-      apiHost?: string;
       cdnHost?: string;
       /** @deprecated No-op. Native fetch is always used now. */
       nativeFetch?: boolean;
       manualRedirect?: boolean;
-    }
+    },
   ) {
-    this.apiHost =
-      opts.apiHost ?? opts.host ?? "https://codegen-origin.plasmic.app";
     this.cdnHost = opts.cdnHost ?? opts.host ?? "https://codegen.plasmic.app";
     this.fetch = globalThis.fetch.bind(globalThis);
   }
@@ -193,7 +182,9 @@ export class Api {
       i18nKeyScheme?: "content" | "hash" | "path";
       i18nTagPrefix?: string;
       skipHead?: boolean;
-    }
+      /** Watcher revisions bypass cached redirects to older previews. */
+      minRevs?: Record<string, number>;
+    },
   ): Promise<LoaderBundleOutput> {
     const { platform, preview } = opts;
     const query = new URLSearchParams([
@@ -206,59 +197,76 @@ export class Api {
       ...(opts.i18nKeyScheme ? [["i18nKeyScheme", opts.i18nKeyScheme]] : []),
       ...(opts.i18nTagPrefix ? [["i18nTagPrefix", opts.i18nTagPrefix]] : []),
       ...(opts.skipHead ? [["skipHead", "true"]] : []),
+      ...(preview ? [["loaderVersion", VERSION]] : []),
+      ...(preview && opts.minRevs
+        ? Object.entries(opts.minRevs)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([projectId, rev]) => ["minRev", `${projectId}:${rev}`])
+        : []),
     ]).toString();
 
-    const host = preview ? this.apiHost : this.cdnHost;
-    const url = preview
-      ? `${host}/api/v1/loader/code/preview?${query}`
-      : `${host}/api/v1/loader/code/published?${query}`;
+    const host = this.cdnHost;
+    const route = preview ? "revision/latest" : "published";
+    return this.fetchFromRoute(
+      host,
+      `${host}/api/v1/loader/code/${route}?${query}`,
+      { preview: !!preview },
+    );
+  }
 
-    // We only expect a redirect when we're dealing with published mode, as there should be
-    // a stable set of versions to be used. As in browser, we could receive a opaque response
-    // with a redirect, we don't try to use last response in browser.
-    const useLastReponse =
-      // We consider that manualRedirect is true by default, only by setting it to false
-      // we disable it.
-      !(this.opts.manualRedirect === false) && !preview && !isBrowser;
+  private async fetchFromRoute(
+    host: string,
+    url: string,
+    opts: { preview: boolean },
+  ): Promise<LoaderBundleOutput> {
+    const { preview } = opts;
 
-    if (useLastReponse) {
+    // Browsers hide manual redirect targets. Node can reuse the last bundle by URL.
+    const useManualRedirect = this.opts.manualRedirect !== false && !isBrowser;
+
+    if (useManualRedirect) {
       const redirectResp = await this.fetch(url, {
         method: "GET",
         headers: this.makeGetHeaders(),
         redirect: "manual",
       });
 
-      if (redirectResp.status !== 301 && redirectResp.status !== 302) {
+      if (!REDIRECT_STATUSES.has(redirectResp.status)) {
+        if (preview) {
+          return this.handleBundleResponse(redirectResp, host);
+        }
         const error = await this.parseJsonResponse(redirectResp);
         throw new Error(
           `Error fetching loader data, a redirect was expected: ${
             error?.error?.message ?? redirectResp.statusText
-          }`
+          }`,
         );
       }
 
-      const nextLocation = redirectResp.headers.get("location");
-      if (!nextLocation) {
+      const location = redirectResp.headers.get("location");
+      if (!location) {
         throw new Error(
-          `Error fetching loader data, a redirect was expected but no location header was found`
+          `Error fetching loader data, a redirect was expected but no location header was found`,
         );
       }
 
-      if (this.lastResponse?.key === nextLocation) {
+      // Resolve before caching so relative locations are scoped to their host.
+      const nextUrl = new URL(location, url).toString();
+      if (this.lastResponse?.key === nextUrl) {
         return this.lastResponse.bundle;
       }
 
-      const resp = await this.fetch(`${host}${nextLocation}`, {
+      const resp = await this.fetch(nextUrl, {
         method: "GET",
         headers: this.makeGetHeaders(),
       });
 
       const json = transformApiLoaderBundleOutput(
-        await this.verifyAndParseJsonResponse(resp)
+        await this.verifyAndParseJsonResponse(resp),
       );
       this.lastResponse = {
         bundle: json,
-        key: nextLocation,
+        key: nextUrl,
       };
 
       return json;
@@ -268,13 +276,19 @@ export class Api {
       method: "GET",
       headers: this.makeGetHeaders(),
     });
+    return this.handleBundleResponse(resp, host);
+  }
 
+  private async handleBundleResponse(resp: Response, host: string) {
     let json = await this.verifyAndParseJsonResponse(resp);
 
     // An Angular polyfill can cause 302 redirects to fail in Safari, due to missing headers.
     // This 200 response with `redirectUrl` is a workaround for specific projects that need it.
     if (json.redirectUrl) {
-      const redirectResp = await this.fetch(`${host}${json.redirectUrl}`, {
+      const url = json.redirectUrl.startsWith("/")
+        ? host + json.redirectUrl
+        : json.redirectUrl;
+      const redirectResp = await this.fetch(url, {
         method: "GET",
         headers: this.makeGetHeaders(),
       });
@@ -286,12 +300,12 @@ export class Api {
 
   private async verifyAndParseJsonResponse(
     resp: Response,
-    errorText = "Error fetching loader data"
+    errorText = "Error fetching loader data",
   ) {
     if (resp.status >= 400) {
       const error = await this.parseJsonResponse(resp);
       throw new Error(
-        `${errorText}: ${error?.error?.message ?? resp.statusText}`
+        `${errorText}: ${error?.error?.message ?? resp.statusText}`,
       );
     }
     return (await this.parseJsonResponse(resp)) as ApiLoaderBundleOutput;
@@ -303,7 +317,7 @@ export class Api {
       return JSON.parse(text);
     } catch (err) {
       throw new Error(
-        `Error parsing JSON response: ${err}; status: ${resp.status}; response: ${text}`
+        `Error parsing JSON response: ${err}; status: ${resp.status}; response: ${text}`,
       );
     }
   }
@@ -316,7 +330,12 @@ export class Api {
   }
 
   private makeAuthHeaders() {
-    const tokens = this.opts.projects
+    // CDN caches key loader responses on this header, so serialize projects in
+    // a canonical order: callers listing the same projects in a different
+    // order then share cache entries. The sort is stable, so duplicate IDs keep
+    // their relative order.
+    const tokens = [...this.opts.projects]
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .map((p) => `${p.id}:${p.token}`)
       .join(",");
     return {
@@ -326,12 +345,12 @@ export class Api {
 
   getChunksUrl(bundle: LoaderBundleOutput, modules: CodeModule[]) {
     return `${this.cdnHost}/api/v1/loader/chunks?bundleKey=${encodeURIComponent(
-      bundle.bundleKey ?? "null"
+      bundle.bundleKey ?? "null",
     )}&fileName=${encodeURIComponent(
       modules
         .map((m) => m.fileName)
         .sort()
-        .join(",")
+        .join(","),
     )}`;
   }
 }

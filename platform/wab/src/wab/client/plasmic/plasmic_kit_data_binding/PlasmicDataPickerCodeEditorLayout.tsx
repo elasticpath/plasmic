@@ -14,20 +14,49 @@
 import * as React from "react";
 
 import {
+  Flex as Flex__,
+  MultiChoiceArg,
+  PlasmicDataSourceContextProvider as PlasmicDataSourceContextProvider__,
+  PlasmicIcon as PlasmicIcon__,
+  PlasmicImg as PlasmicImg__,
+  PlasmicLink as PlasmicLink__,
+  PlasmicPageGuard as PlasmicPageGuard__,
+  SingleBooleanChoiceArg,
+  SingleChoiceArg,
+  Stack as Stack__,
+  StrictProps,
+  Trans as Trans__,
   classNames,
   createPlasmicElementProxy,
   deriveRenderOpts,
-  Flex as Flex__,
+  ensureGlobalVariants,
+  generateOnMutateForSpec,
+  generateStateOnChangeProp,
+  generateStateOnChangePropForCodeComponents,
+  generateStateValueProp,
+  get as $stateGet,
   hasVariant,
+  initializeCodeComponentStates,
+  initializePlasmicStates,
+  makeFragment,
+  omit,
+  pick,
   renderPlasmicSlot,
-  SingleBooleanChoiceArg,
-  SingleChoiceArg,
-  StrictProps,
+  set as $stateSet,
+  useCurrentUser,
   useDollarState,
+  usePlasmicTranslator,
+  useTrigger,
+  wrapWithClassName
 } from "@plasmicapp/react-web";
-import { useDataEnv } from "@plasmicapp/react-web/lib/host";
+import {
+  DataCtxReader as DataCtxReader__,
+  useDataEnv,
+  useGlobalActions
+} from "@plasmicapp/react-web/lib/host";
 
 import { CopilotCodePrompt } from "../../components/copilot/CopilotCodePrompt"; // plasmic-import: SdMPiPjcB9G/component
+import { _useGlobalVariants } from "./plasmic"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/projectModule
 import { _useStyleTokens } from "./PlasmicStyleTokensProvider"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/styleTokensProvider
 
 import "@plasmicapp/react-web/lib/plasmic.css";
@@ -108,7 +137,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
 
   const $props = {
     ...args,
-    ...variants,
+    ...variants
   };
 
   const $ctx = useDataEnv?.() || {};
@@ -121,21 +150,20 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
         path: "hidePreview",
         type: "private",
         variableType: "variant",
-        initFunc: ({ $props, $state, $queries, $q, $ctx }) =>
-          $props.hidePreview,
+        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.hidePreview
       },
       {
         path: "envPanel",
         type: "private",
         variableType: "variant",
-        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.envPanel,
+        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.envPanel
       },
       {
         path: "copilot",
         type: "private",
         variableType: "variant",
-        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.copilot,
-      },
+        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.copilot
+      }
     ],
     [$props, $ctx, $refs]
   );
@@ -145,7 +173,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
     $ctx,
     $queries: {},
     $q: {},
-    $refs,
+    $refs
   });
 
   const styleTokensClassNames = _useStyleTokens();
@@ -167,7 +195,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
           [sty.rootcopilot]: hasVariant($state, "copilot", "copilot"),
           [sty.rootcopilot_envPanel_collapsed]:
             hasVariant($state, "copilot", "copilot") &&
-            hasVariant($state, "envPanel", "collapsed"),
+            hasVariant($state, "envPanel", "collapsed")
         }
       )}
     >
@@ -190,7 +218,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
               $state,
               "hidePreview",
               "hidePreview"
-            ),
+            )
           })}
         >
           <ChevronDownSvgIcon
@@ -199,7 +227,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                 $state,
                 "envPanel",
                 "collapsed"
-              ),
+              )
             })}
             role={"img"}
           />
@@ -210,7 +238,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                 $state,
                 "hidePreview",
                 "hidePreview"
-              ),
+              )
             })}
             role={"img"}
           />
@@ -223,7 +251,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                 $state,
                 "envPanel",
                 "hidden"
-              ),
+              )
             })}
           >
             {"Data context"}
@@ -249,7 +277,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
               $state,
               "hidePreview",
               "hidePreview"
-            ),
+            )
           })}
         >
           <button
@@ -266,12 +294,13 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                   $state,
                   "envPanel",
                   "collapsed"
-                ),
+                )
               }
             )}
-            ref={(ref) => {
+            ref={ref => {
               $refs["envToggleButton"] = ref;
             }}
+            type={"button"}
           />
 
           {(hasVariant($state, "envPanel", "collapsed") ? false : true) ? (
@@ -293,7 +322,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                   $state,
                   "hidePreview",
                   "hidePreview"
-                ),
+                )
               })}
             >
               {renderPlasmicSlot({
@@ -304,7 +333,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                     {"Env preview here..."}
                   </div>
                 ),
-                value: args.env,
+                value: args.env
               })}
             </div>
           ) : null}
@@ -322,7 +351,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
             $state,
             "hidePreview",
             "hidePreview"
-          ),
+          )
         })}
       >
         {renderPlasmicSlot({
@@ -331,7 +360,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
               {"Monaco Editor here"}
             </div>
           ),
-          value: args.codeEditor,
+          value: args.codeEditor
         })}
         {(hasVariant($state, "copilot", "copilot") ? true : false) ? (
           <CopilotCodePrompt
@@ -345,7 +374,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
               ),
               [sty.copilotCodePromptcopilot_envPanel_collapsed]:
                 hasVariant($state, "copilot", "copilot") &&
-                hasVariant($state, "envPanel", "collapsed"),
+                hasVariant($state, "envPanel", "collapsed")
             })}
           />
         ) : null}
@@ -363,7 +392,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
               $state,
               "hidePreview",
               "hidePreview"
-            ),
+            )
           })}
         >
           {renderPlasmicSlot({
@@ -374,7 +403,7 @@ function PlasmicDataPickerCodeEditorLayout__RenderFunc(props: {
                 {'"Value Preview Here..."'}
               </div>
             ),
-            value: args.codePreview,
+            value: args.codePreview
           })}
         </div>
       ) : null}
@@ -392,20 +421,20 @@ const PlasmicDescendants = {
     "envPreviewContainer",
     "codePanel",
     "copilotCodePrompt",
-    "previewPanel",
+    "previewPanel"
   ],
   envLabel: ["envLabel", "envLabelText"],
   envLabelText: ["envLabelText"],
   envPanelContainer: [
     "envPanelContainer",
     "envToggleButton",
-    "envPreviewContainer",
+    "envPreviewContainer"
   ],
   envToggleButton: ["envToggleButton"],
   envPreviewContainer: ["envPreviewContainer"],
   codePanel: ["codePanel", "copilotCodePrompt"],
   copilotCodePrompt: ["copilotCodePrompt"],
-  previewPanel: ["previewPanel"],
+  previewPanel: ["previewPanel"]
 } as const;
 type NodeNameType = keyof typeof PlasmicDescendants;
 type DescendantsType<T extends NodeNameType> =
@@ -433,8 +462,9 @@ type NodeComponentProps<T extends NodeNameType> =
     variants?: PlasmicDataPickerCodeEditorLayout__VariantsArgs;
     args?: PlasmicDataPickerCodeEditorLayout__ArgsType;
     overrides?: NodeOverridesType<T>;
-  } & // Specify variants directly as props
-  Omit<PlasmicDataPickerCodeEditorLayout__VariantsArgs, ReservedPropsType> &
+  } &
+    // Specify variants directly as props
+    Omit<PlasmicDataPickerCodeEditorLayout__VariantsArgs, ReservedPropsType> &
     // Specify args directly as props
     Omit<PlasmicDataPickerCodeEditorLayout__ArgsType, ReservedPropsType> &
     // Specify overrides for each element directly as props
@@ -460,7 +490,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
           descendantNames: PlasmicDescendants[nodeName],
           internalArgPropNames: PlasmicDataPickerCodeEditorLayout__ArgProps,
           internalVariantPropNames:
-            PlasmicDataPickerCodeEditorLayout__VariantProps,
+            PlasmicDataPickerCodeEditorLayout__VariantProps
         }),
       [props, nodeName]
     );
@@ -468,7 +498,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
       variants,
       args,
       overrides,
-      forNode: nodeName,
+      forNode: nodeName
     });
   };
   if (nodeName === "root") {
@@ -495,7 +525,7 @@ export const PlasmicDataPickerCodeEditorLayout = Object.assign(
 
     // Metadata about props expected for PlasmicDataPickerCodeEditorLayout
     internalVariantProps: PlasmicDataPickerCodeEditorLayout__VariantProps,
-    internalArgProps: PlasmicDataPickerCodeEditorLayout__ArgProps,
+    internalArgProps: PlasmicDataPickerCodeEditorLayout__ArgProps
   }
 );
 

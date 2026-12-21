@@ -3,7 +3,7 @@ import {
   ReadonlyIRuleSetHelpers,
   readonlyRSH,
 } from "@/wab/shared/RuleSetHelpers";
-import { ensure } from "@/wab/shared/common";
+import { assert, ensure } from "@/wab/shared/common";
 import { CssVarResolver, expandRuleSets } from "@/wab/shared/core/styles";
 import { isTplTag } from "@/wab/shared/core/tpls";
 import { NumericSize, Size } from "@/wab/shared/css-size";
@@ -26,9 +26,7 @@ export interface Track {
 
 export interface GridSpec {
   readonly gridTemplateColumns?:
-    | ReadonlyArray<Track>
-    | FlexibleSize
-    | FixedSize;
+    ReadonlyArray<Track> | FlexibleSize | FixedSize;
 }
 
 export const GRID_DEFAULT_TEMPLATE: FixedSize = {
@@ -38,7 +36,7 @@ export const GRID_DEFAULT_TEMPLATE: FixedSize = {
 
 export function parseGridCssPropsToSpec(
   rsh: ReadonlyIRuleSetHelpers,
-  resolver: CssVarResolver
+  resolver: CssVarResolver,
 ): GridSpec {
   const parseProp = (prop: string, startRule: string) => {
     if (!rsh.has(prop)) {
@@ -49,9 +47,9 @@ export function parseGridCssPropsToSpec(
       startRule,
     });
   };
-  ensure(
+  assert(
     rsh.get("display") === "grid",
-    "Grid element is expected to have display:grid"
+    "Grid element is expected to have display:grid",
   );
   return {
     gridTemplateColumns: parseProp("grid-template-columns", "axisTemplate"),
@@ -80,13 +78,13 @@ export function parseGridChildCssProps(rsh: ReadonlyIRuleSetHelpers) {
 }
 
 export function isTrackTemplate(
-  template: ReadonlyArray<Track> | FlexibleSize | FixedSize
+  template: ReadonlyArray<Track> | FlexibleSize | FixedSize,
 ): template is ReadonlyArray<Track> {
   return isArray(template);
 }
 
 export function isFlexibleSize(
-  template: ReadonlyArray<Track> | FlexibleSize | FixedSize
+  template: ReadonlyArray<Track> | FlexibleSize | FixedSize,
 ): template is FlexibleSize {
   return !isTrackTemplate(template) && template.type === "FlexibleSize";
 }
