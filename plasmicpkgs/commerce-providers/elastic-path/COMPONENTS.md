@@ -867,7 +867,7 @@ Example, inside the authenticated gate:
 
 ## 11. Account password recovery
 
-These two components ask Elastic Path to start password recovery. They do not sign the shopper in, redeem a code, or set a new password. Delivering the recovery message is the host's integration.
+These two components ask Elastic Path to start password recovery. They do not sign the shopper in, redeem a code, or set a new password. Delivering the recovery message is the host's integration. A standalone receiver is the [password-recovery webhook example](../../../examples/ep-password-recovery-webhook/README.md).
 
 The browser calls `identity.requestPasswordRecovery({ username })`, which posts to `/ep/account/password/recovery/request`. The shopper needs a session, including an anonymous one. A signed-in member is allowed and is not required. Upstream HTTP 201, 202, and 404 become public HTTP 200 `{}`. Upstream HTTP 400 and 422 become a fixed `upstream_error`, not that confirmation. The integration store verified for this feature returned 202 for both a known and a nonexistent username. Other stores are not guaranteed to do the same. The username is not published.
 
@@ -963,4 +963,4 @@ Example, on the host's reset page, outside an authenticated gate:
 3. A native button whose click action is that provider's Submit action.
 4. Native text bound to `$ctx.accountPasswordResetFormData.error?.message`. Bind `$ctx.accountPasswordResetFormData.status` where the page should show `submitted`.
 
-The host's recovery message links to this page with the recovery one-time password in the fragment. This package does not send that message.
+The host's recovery message links to this page with the recovery one-time password in the fragment. This package does not send that message. See the [password-recovery webhook example](../../../examples/ep-password-recovery-webhook/README.md).
