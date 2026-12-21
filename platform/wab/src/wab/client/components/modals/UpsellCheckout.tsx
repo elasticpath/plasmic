@@ -1,10 +1,10 @@
 import { AppCtx } from "@/wab/client/app-ctx";
+import PriceTierPicker from "@/wab/client/components/pricing/PriceTierPicker";
 import {
   DefaultUpsellCheckoutProps,
   PlasmicUpsellCheckout,
 } from "@/wab/client/plasmic/plasmic_kit_dashboard/PlasmicUpsellCheckout";
 import { ApiFeatureTier, BillingFrequency } from "@/wab/shared/ApiSchema";
-import { newFeatureTiers } from "@/wab/shared/pricing/pricing-utils";
 import { HTMLElementRefOf } from "@plasmicapp/react-web";
 import {
   CardCvcElement,
@@ -17,8 +17,8 @@ import * as React from "react";
 interface UpsellCheckoutProps extends DefaultUpsellCheckoutProps {
   appCtx: AppCtx;
   disabled: boolean;
+  isCurrentSubscription: boolean;
   hasActiveSubscription: boolean;
-  teamName: string;
   currentTier: ApiFeatureTier | null;
   tier: ApiFeatureTier;
   seats: number;
@@ -32,13 +32,13 @@ interface UpsellCheckoutProps extends DefaultUpsellCheckoutProps {
 
 function UpsellCheckout_(
   props: UpsellCheckoutProps,
-  ref: HTMLElementRefOf<"div">
+  ref: HTMLElementRefOf<"div">,
 ) {
   const {
     appCtx,
     disabled,
+    isCurrentSubscription,
     hasActiveSubscription,
-    teamName,
     currentTier,
     tier,
     seats,
@@ -51,19 +51,10 @@ function UpsellCheckout_(
     ...rest
   } = props;
 
-  const tiers: string[] = [...newFeatureTiers];
-  const currentTierLevel = currentTier ? tiers.indexOf(currentTier.name) : -1;
-  const newTierLevel = tiers.indexOf(tier.name);
-
-  const operation = currentTierLevel <= newTierLevel ? "Upgrade" : "Downgrade";
-
   return (
     <PlasmicUpsellCheckout
       root={{ ref }}
       {...rest}
-      teamName={teamName}
-      operationTitle={operation}
-      operationDescription={operation.toLowerCase()}
       billingFrequencyToggle={{
         // Don't let users switch billingFreq if they already have a subscription
         isDisabled: hasActiveSubscription,
@@ -83,13 +74,23 @@ function UpsellCheckout_(
         billingFreq,
       }}
       priceTierPicker={{
-        appCtx: appCtx,
-        availableTiers: [tier],
-        onSelectFeatureTier: async () => onResetTier(),
-        billingFrequency: billingFreq,
-        overrideStatus: "goback",
-        hideEnterprise: true,
-        hideFree: true,
+        // The slot's class styles the Studio placeholder (a gray box), so it
+        // isn't passed to the real picker
+        render: () => (
+          <PriceTierPicker
+            appCtx={appCtx}
+            availableTiers={[tier]}
+            currentFeatureTier={currentTier ?? undefined}
+            onSelectFeatureTier={async () => onResetTier()}
+            billingFrequency={billingFreq}
+            overrideStatus="goBack"
+            hideEnterprise={true}
+            hideFree={true}
+            hideLegacyTier={true}
+            canStartFreeTrial={false}
+            isFreeTrialTeam={false}
+          />
+        ),
       }}
       stripeCardElement={{
         render: () => <CardNumberElement />,
@@ -103,11 +104,11 @@ function UpsellCheckout_(
       // See Plasmic project. We have 2 of each, hidden depending on
       // whether skipCreditCard is enabled
       confirmButton={{
-        disabled,
+        disabled: disabled || isCurrentSubscription,
         onClick: onSubmit,
       }}
       confirmButton2={{
-        disabled,
+        disabled: disabled || isCurrentSubscription,
         onClick: onSubmit,
       }}
       cancelButton={{

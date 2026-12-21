@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import { PageModels, test } from "../fixtures/test";
-import { goToProject } from "../utils/studio-utils";
+import { clickInCanvas, goToProject } from "../utils/studio-utils";
 
 test.describe("variants", () => {
   let projectId: string;
@@ -13,7 +13,7 @@ test.describe("variants", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -53,7 +53,7 @@ test.describe("variants", () => {
     await models.studio.rightPanel.doneButton.click();
 
     const variantsSection = models.studio.frame.locator(
-      '[data-test-class="variants-section"]'
+      '[data-test-class="variants-section"]',
     );
     await expect(variantsSection.getByText("Hover")).toBeVisible();
 
@@ -67,7 +67,7 @@ test.describe("variants", () => {
 
     await models.studio.rightPanel.switchToComponentDataTab();
     const interactionVariantsHeader = models.studio.frame.getByText(
-      "Interaction Variants"
+      "Interaction Variants",
     );
     await interactionVariantsHeader.click();
     await models.studio.frame
@@ -113,7 +113,7 @@ test.describe("variants", () => {
       .click();
     await expect(frame.locator("span").first()).toHaveCSS(
       "font-family",
-      '"Courier New"'
+      '"Courier New"',
     );
     await expect(frame.locator("span").first()).toHaveCSS("font-size", "36px");
 
@@ -155,10 +155,10 @@ test.describe("variants", () => {
       .locator('[data-test-class="variant-record-button-start"]')
       .click();
 
-    await frame.locator("body").click({ force: true });
+    await clickInCanvas(frame.locator("body"));
     await models.studio.leftPanel.insertNode("Horizontal stack");
 
-    await frame.getByText("Horizontal stack").click({ force: true });
+    await clickInCanvas(frame.getByText("Horizontal stack"));
 
     await models.studio.leftPanel.insertNode("More HTML elements", {
       expectDrawerToClose: false,
@@ -202,16 +202,16 @@ test.describe("variants", () => {
     await models.studio.withinLiveMode(async (liveFrame) => {
       await expect(liveFrame.locator("input")).toHaveAttribute(
         "placeholder",
-        "Some placeholder"
+        "Some placeholder",
       );
 
       await expect(liveFrame.locator(".__wab_text").first()).toHaveCSS(
         "font-family",
-        '"Courier New"'
+        '"Courier New"',
       );
       await expect(liveFrame.locator(".__wab_text").first()).toHaveCSS(
         "font-size",
-        "36px"
+        "36px",
       );
     });
 
@@ -231,11 +231,9 @@ test.describe("variants", () => {
       .locator(".ant-dropdown-menu-item", { hasText: "Delete" })
       .click();
 
-    await frame
-      .locator("span")
-      .filter({ hasText: "hello" })
-      .first()
-      .click({ force: true });
+    await clickInCanvas(
+      frame.locator("span").filter({ hasText: "hello" }).first(),
+    );
     await page.keyboard.press("Delete");
 
     await expect(models.studio.frame.getByText("Delete instead")).toBeVisible();
@@ -252,17 +250,15 @@ test.describe("variants", () => {
       .click();
 
     await expect(
-      frame.locator("span").filter({ hasText: "hello" }).first()
+      frame.locator("span").filter({ hasText: "hello" }).first(),
     ).toBeVisible();
 
     await page.keyboard.press("ControlOrMeta+z");
     await page.keyboard.press("ControlOrMeta+z");
     await page.keyboard.press("ControlOrMeta+z");
-    await frame
-      .locator("span")
-      .filter({ hasText: "hello" })
-      .first()
-      .click({ force: true });
+    await clickInCanvas(
+      frame.locator("span").filter({ hasText: "hello" }).first(),
+    );
     await page.keyboard.press("Delete");
     await models.studio.frame.getByText("Delete instead").first().click();
 
@@ -271,7 +267,7 @@ test.describe("variants", () => {
       .locator('[data-test-class="variant-row"]', { hasText: "Primary" })
       .click();
     await expect(
-      frame.locator("span").filter({ hasText: "hello" })
+      frame.locator("span").filter({ hasText: "hello" }),
     ).not.toBeVisible();
 
     await models.studio.rightPanel.frame

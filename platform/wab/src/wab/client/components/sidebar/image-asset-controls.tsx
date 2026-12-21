@@ -1,7 +1,7 @@
-import { AppCtx } from "@/wab/client/app-ctx";
 import ListItem from "@/wab/client/components/ListItem";
 import { MenuBuilder } from "@/wab/client/components/menu-builder";
 import { FindReferencesModal } from "@/wab/client/components/sidebar/FindReferencesModal";
+import { ImageAssetDescription } from "@/wab/client/components/sidebar/ImageAssetDescription";
 import MultiAssetsActions, {
   useMultiAssetsActions,
 } from "@/wab/client/components/sidebar/MultiAssetsActions";
@@ -9,6 +9,7 @@ import { SidebarModal } from "@/wab/client/components/sidebar/SidebarModal";
 import {
   ItemOrGroup,
   VirtualGroupedList,
+  VirtualGroupedListHandle,
 } from "@/wab/client/components/sidebar/VirtualGroupedList";
 import { useDepFilterButton } from "@/wab/client/components/sidebar/left-panel-utils";
 import { DraggableInsertable } from "@/wab/client/components/studio/add-drawer/DraggableInsertable";
@@ -30,24 +31,31 @@ import {
   ResizableImage,
   downloadImageAsset,
   maybeUploadImage,
-  readAndSanitizeFileAsImage,
 } from "@/wab/client/dom-utils";
 import ImageBlockIcon from "@/wab/client/plasmic/plasmic_kit/PlasmicIcon__ImageBlock";
 import PlasmicLeftImagesPanel from "@/wab/client/plasmic/plasmic_kit/PlasmicLeftImagesPanel";
 import { StudioCtx, useStudioCtx } from "@/wab/client/studio-ctx/StudioCtx";
+import {
+  UiActionsOverlay,
+  useModelUiActionHandler,
+} from "@/wab/client/studio-ctx/ui/studio-ui-actions";
+import { mkSiteScopedUiId } from "@/wab/client/studio-ctx/ui/studio-ui-ids";
 import { ViewCtx } from "@/wab/client/studio-ctx/view-ctx";
-import { ImageUploadResponse } from "@/wab/shared/ApiSchema";
-import { ensure } from "@/wab/shared/common";
 import { ImageAssetType } from "@/wab/shared/core/image-asset-type";
-import { extractImageAssetUsages } from "@/wab/shared/core/image-assets";
-import { isHostLessPackage } from "@/wab/shared/core/sites";
-import { imageDataUriToBlob } from "@/wab/shared/data-urls";
-import { DEVFLAGS } from "@/wab/shared/devflags";
+import {
+  IMAGE_SEARCH,
+  extractImageAssetUsages,
+  getDescribableImageUrl,
+} from "@/wab/shared/core/image-assets";
+import {
+  isHostLessPackage,
+  tryGetImageAssetByUuid,
+} from "@/wab/shared/core/sites";
 import { ImageAsset, ProjectDependency } from "@/wab/shared/model/classes";
+import { getSearchHits } from "@/wab/shared/search";
 import { naturalSort } from "@/wab/shared/sort";
 import { canRead, canWrite } from "@/wab/shared/ui-config-utils";
-import { Menu } from "antd";
-import { last } from "lodash";
+import { Menu, Tooltip } from "antd";
 import { observer } from "mobx-react";
 import { ok } from "neverthrow";
 import React from "react";
@@ -64,21 +72,25 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
   const { filterDeps, filterProps } = useDepFilterButton({
     studioCtx,
     deps: studioCtx.site.projectDependencies.filter(
-      (dep) => dep.site.imageAssets.length > 0
+      (dep) => dep.site.imageAssets.length > 0,
     ),
   });
 
   const { canReadIcons, canWriteIcons, canReadImages, canWriteImages } =
     getImageAssetsPermissions(studioCtx);
 
-  const matcher = new Matcher(query);
+  // getSearchHits matches each word on its own, so the highlight does too.
+  const matcher = new Matcher(query, { anyOrder: true });
+  const enableImageDescriptions =
+    studioCtx.appCtx.appConfig.enableImageDescriptions;
 
   const [editAsset, setEditAsset] = React.useState<ImageAsset | undefined>(
-    undefined
+    undefined,
   );
+  const [autoDescribe, setAutoDescribe] = React.useState(false);
 
   const [justAdded, setJustAdded] = React.useState<ImageAsset | undefined>(
-    undefined
+    undefined,
   );
 
   const [findReferenceAsset, setFindReferenceAsset] = React.useState<
@@ -90,6 +102,31 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
       [ImageAssetType.Icon]: true,
       [ImageAssetType.Picture]: true,
     });
+
+  const listRefs = {
+    [ImageAssetType.Icon]: React.useRef<VirtualGroupedListHandle>(null),
+    [ImageAssetType.Picture]: React.useRef<VirtualGroupedListHandle>(null),
+  };
+  const pendingScrollAsset = React.useRef<ImageAsset | undefined>(undefined);
+  const scrollToPendingAsset = () => {
+    const asset = pendingScrollAsset.current;
+    if (asset && listRefs[asset.type].current) {
+      pendingScrollAsset.current = undefined;
+      listRefs[asset.type].current?.scrollTo(asset.uuid);
+    }
+  };
+  useModelUiActionHandler("ImageAsset", (uuid) => {
+    const asset = tryGetImageAssetByUuid(studioCtx.site, uuid, {
+      includeDeps: "direct",
+    });
+    if (!asset) {
+      return;
+    }
+    pendingScrollAsset.current = asset;
+    setIsImageAssetTypeExpanded((state) => ({ ...state, [asset.type]: true }));
+    scrollToPendingAsset();
+  });
+  React.useEffect(scrollToPendingAsset, [isImageAssetTypeExpanded]);
 
   const addAsset = async (type: ImageAssetType) => {
     return studioCtx.changeUnsafe(() => {
@@ -104,6 +141,12 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
 
   const onSelect = (asset: ImageAsset) => {
     setEditAsset(asset);
+    setAutoDescribe(false);
+  };
+
+  const onDescribe = (asset: ImageAsset) => {
+    setEditAsset(asset);
+    setAutoDescribe(true);
   };
 
   const onFindReferences = (asset: ImageAsset) => {
@@ -123,14 +166,32 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
     }
 
     const editableAssets = new Set(studioCtx.site.imageAssets);
+    const matchedDescriptions = new Map<ImageAsset, string>();
 
-    const makeAssetsItems = (assets: ImageAsset[]) => {
-      assets = assets.filter(
-        (asset) =>
-          asset.type === type &&
-          (matcher.matches(asset.name) || justAdded === asset)
+    const makeAssetsItems = (allAssets: ReadonlyArray<ImageAsset>) => {
+      const hits = getSearchHits(
+        allAssets.filter((asset) => asset.type === type),
+        IMAGE_SEARCH,
+        {
+          terms: query.split(/\s+/),
+          in: enableImageDescriptions ? undefined : ["name"],
+        },
       );
-      assets = naturalSort(assets, (asset) => asset.name);
+
+      for (const hit of hits) {
+        if (hit.match?.field === "description") {
+          matchedDescriptions.set(hit.item, hit.match.text);
+        }
+      }
+
+      const assets = hits.map((hit) => hit.item);
+      if (
+        justAdded?.type === type &&
+        allAssets.includes(justAdded) &&
+        !assets.includes(justAdded)
+      ) {
+        assets.push(justAdded);
+      }
       return assets.map((asset) => ({
         type: "item" as const,
         item: asset,
@@ -140,10 +201,10 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
 
     const makeDepsItems = (deps: ProjectDependency[]) => {
       deps = deps.filter(
-        (dep) => filterDeps.length === 0 || filterDeps.includes(dep)
+        (dep) => filterDeps.length === 0 || filterDeps.includes(dep),
       );
       deps = naturalSort(deps, (dep) =>
-        studioCtx.projectDependencyManager.getNiceDepName(dep)
+        studioCtx.projectDependencyManager.getNiceDepName(dep),
       );
       return deps.map((dep) => ({
         type: "group" as const,
@@ -160,18 +221,18 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
         : []),
       ...makeDepsItems(
         studioCtx.site.projectDependencies.filter(
-          (d) => !isHostLessPackage(d.site)
-        )
+          (d) => !isHostLessPackage(d.site),
+        ),
       ),
       ...makeDepsItems(
         studioCtx.site.projectDependencies.filter((d) =>
-          isHostLessPackage(d.site)
-        )
+          isHostLessPackage(d.site),
+        ),
       ),
     ];
 
     const selectableAssets = makeAssetsItems(studioCtx.site.imageAssets).map(
-      (asset) => asset.key
+      (asset) => asset.key,
     );
 
     return (
@@ -186,10 +247,11 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
           const result = await studioCtx
             .siteOps()
             .tryDeleteImageAssets(selectedAssets);
-          return result.deletedResources.length > 0;
+          return result.isOk() && result.value.deletedResources.length > 0;
         }}
       >
         <VirtualGroupedList
+          handleRef={listRefs[type]}
           items={items}
           renderItem={(asset) => (
             <ImageAssetControl
@@ -197,8 +259,10 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
               studioCtx={studioCtx}
               asset={asset}
               matcher={matcher}
+              matchedDescription={matchedDescriptions.get(asset)}
               editable={editable && editableAssets.has(asset)}
               onFindReferences={() => onFindReferences(asset)}
+              onDescribe={() => onDescribe(asset)}
               onClick={
                 editableAssets.has(asset) ? () => onSelect(asset) : undefined
               }
@@ -207,7 +271,7 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
           itemHeight={32}
           renderGroupHeader={(dep) =>
             `Imported from "${studioCtx.projectDependencyManager.getNiceDepName(
-              dep
+              dep,
             )}"`
           }
           headerHeight={50}
@@ -240,7 +304,7 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
             ? {
                 children: imageAssetsSection(
                   ImageAssetType.Icon,
-                  canWriteIcons
+                  canWriteIcons,
                 ),
               }
             : { render: () => null }
@@ -266,7 +330,7 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
             ? {
                 children: imageAssetsSection(
                   ImageAssetType.Picture,
-                  canWriteImages
+                  canWriteImages,
                 ),
               }
             : { render: () => null }
@@ -291,9 +355,11 @@ export const ImageAssetsPanel = observer(function ImageAssetsPanel() {
           editable={editAsset.type === "icon" ? canWriteIcons : canWriteImages}
           onClose={() => {
             setEditAsset(undefined);
+            setAutoDescribe(false);
             setJustAdded(undefined);
           }}
-          autoFocusTitle={true}
+          autoFocusTitle={!autoDescribe}
+          autoDescribe={autoDescribe}
         />
       )}
 
@@ -323,24 +389,30 @@ const ImageAssetControl = observer(function ImageAssetControl(props: {
   studioCtx: StudioCtx;
   asset: ImageAsset;
   matcher: Matcher;
+  matchedDescription?: string;
   editable: boolean;
   isDragging?: boolean;
   dragHandleProps?: DraggableProvidedDragHandleProps;
   onFindReferences: () => void;
+  onDescribe: () => void;
   onClick?: () => void;
 }) {
   const {
     studioCtx,
     asset,
     matcher,
+    matchedDescription,
     editable,
     isDragging,
     dragHandleProps,
     onFindReferences,
+    onDescribe,
     onClick,
   } = props;
 
   const multiAssetsActions = useMultiAssetsActions();
+  const enableImageDescriptions =
+    studioCtx.appCtx.appConfig.enableImageDescriptions;
 
   const renderMenu = () => {
     const builder = new MenuBuilder();
@@ -348,16 +420,27 @@ const ImageAssetControl = observer(function ImageAssetControl(props: {
       push(
         <Menu.Item key="references" onClick={onFindReferences}>
           Find all references
-        </Menu.Item>
+        </Menu.Item>,
       );
       if (asset.dataUri) {
         push(
           <Menu.Item key="download" onClick={() => downloadImageAsset(asset)}>
             Download image
-          </Menu.Item>
+          </Menu.Item>,
         );
       }
       if (editable) {
+        if (
+          enableImageDescriptions &&
+          getDescribableImageUrl(asset) &&
+          !asset.description
+        ) {
+          push(
+            <Menu.Item key="describe" onClick={onDescribe}>
+              Describe with AI
+            </Menu.Item>,
+          );
+        }
         if (!multiAssetsActions.isSelecting) {
           push(
             <Menu.Item
@@ -367,7 +450,7 @@ const ImageAssetControl = observer(function ImageAssetControl(props: {
               }
             >
               Start bulk selection
-            </Menu.Item>
+            </Menu.Item>,
           );
           push(
             <Menu.Item
@@ -375,7 +458,7 @@ const ImageAssetControl = observer(function ImageAssetControl(props: {
               onClick={() => studioCtx.siteOps().tryDeleteImageAssets([asset])}
             >
               Delete
-            </Menu.Item>
+            </Menu.Item>,
           );
         }
       }
@@ -408,32 +491,40 @@ const ImageAssetControl = observer(function ImageAssetControl(props: {
         type: AddItemType.tpl,
       }}
     >
-      <ListItem
-        isDragging={isDragging}
-        isDraggable={editable}
-        icon={
-          <>
-            {multiAssetsActions.isSelecting && (
-              <Checkbox isChecked={isSelected}> </Checkbox>
-            )}
-            <ImagePreview
-              uri={asset.dataUri || undefined}
-              className="mr-ch"
-              style={{
-                width: 28,
-                height: 28,
-              }}
-            />
-          </>
-        }
-        dragHandleProps={dragHandleProps}
-        menu={renderMenu}
-        onClick={multiAssetsActions.isSelecting ? onToggle : onClick}
-        rightContent={size}
-        hasRightContents={!!size}
+      <Tooltip
+        title={enableImageDescriptions ? asset.description : undefined}
+        mouseEnterDelay={0.5}
       >
-        {matcher.boldSnippets(asset.name)}
-      </ListItem>
+        <ListItem
+          isDragging={isDragging}
+          isDraggable={editable}
+          icon={
+            <>
+              {multiAssetsActions.isSelecting && (
+                <Checkbox isChecked={isSelected}> </Checkbox>
+              )}
+              <ImagePreview
+                uri={asset.dataUri || undefined}
+                className="mr-ch"
+                style={{
+                  width: 28,
+                  height: 28,
+                }}
+              />
+            </>
+          }
+          dragHandleProps={dragHandleProps}
+          menu={renderMenu}
+          onClick={multiAssetsActions.isSelecting ? onToggle : onClick}
+          rightContent={size}
+          hasRightContents={!!size}
+        >
+          {matchedDescription
+            ? matcher.boldSnippetsWithScrolling(matchedDescription, 40)
+            : matcher.boldSnippets(asset.name)}
+        </ListItem>
+      </Tooltip>
+      <UiActionsOverlay uiId={mkSiteScopedUiId(asset)} />
     </DraggableInsertable>
   );
 });
@@ -445,8 +536,20 @@ export const ImageAssetSidebarPopup = observer(
     editable: boolean;
     onClose: () => void;
     autoFocusTitle?: boolean;
+    autoDescribe?: boolean;
   }) {
-    const { studioCtx, asset, editable, onClose, autoFocusTitle } = props;
+    const {
+      studioCtx,
+      asset,
+      editable,
+      onClose,
+      autoFocusTitle,
+      autoDescribe,
+    } = props;
+    const showDescription =
+      !!asset.dataUri &&
+      asset.type === ImageAssetType.Picture &&
+      studioCtx.appCtx.appConfig.enableImageDescriptions;
 
     const handleUploaded = async (image: ResizableImage, file?: File) => {
       const { imageResult, opts } = await studioCtx.app.withSpinner(
@@ -455,15 +558,18 @@ export const ImageAssetSidebarPopup = observer(
             studioCtx.appCtx,
             image,
             asset.type as ImageAssetType,
-            file
+            file,
+            { autoDescribe: true },
           );
-        })()
+        })(),
       );
       if (!imageResult || !opts) {
         return;
       }
       return studioCtx.change(() => {
-        studioCtx.siteOps().updateImageAsset(asset, imageResult);
+        studioCtx
+          .siteOps()
+          .updateImageAsset(asset, imageResult, opts.description);
         if (
           file &&
           (asset.name.startsWith("image") || asset.name.startsWith("icon"))
@@ -488,7 +594,7 @@ export const ImageAssetSidebarPopup = observer(
               disabled={!editable}
               onValueChange={(name) =>
                 studioCtx.changeUnsafe(() =>
-                  studioCtx.tplMgr().renameImageAsset(asset, name)
+                  studioCtx.tplMgr().renameImageAsset(asset, name),
                 )
               }
               placeholder={"(unnamed asset)"}
@@ -523,13 +629,17 @@ export const ImageAssetSidebarPopup = observer(
 
           {editable && (
             <div className="panel-content dimfg flex-col">
+              {showDescription && (
+                <ImageAssetDescription
+                  key={asset.uuid}
+                  studioCtx={studioCtx}
+                  asset={asset}
+                  autoDescribe={autoDescribe}
+                />
+              )}
               <div className="mb-sm">Upload a new image</div>
               <ImageUploader
-                accept={
-                  asset.type === ImageAssetType.Picture
-                    ? ".gif,.jpg,.jpeg,.png,.avif,.tif,.svg"
-                    : ".svg"
-                }
+                accept={asset.type === ImageAssetType.Picture ? "image" : "svg"}
                 onUploaded={handleUploaded}
               />
 
@@ -540,72 +650,8 @@ export const ImageAssetSidebarPopup = observer(
         </div>
       </SidebarModal>
     );
-  }
+  },
 );
-
-export const IMAGE_ACCEPT = ".gif,.jpg,.jpeg,.png,.avif,.tif,.svg,.webp";
-export async function promptFileUpload(
-  appCtx: AppCtx,
-  opts?: {
-    accept?: string;
-  }
-) {
-  return new Promise<ImageUploadResponse | undefined>((resolve, reject) => {
-    const input = document.createElement("input");
-    input.setAttribute("type", "file");
-    input.setAttribute("accept", opts?.accept ?? IMAGE_ACCEPT);
-    input.classList.add("display-none");
-    document.body.appendChild(input);
-    const cleanup = () => {
-      document.body.removeChild(input);
-    };
-    input.addEventListener("change", async () => {
-      if (input.files && input.files[0]) {
-        try {
-          const image = await readAndSanitizeFileAsImage(
-            appCtx,
-            input.files[0]
-          );
-          if (!image) {
-            reject(new Error("Invalid image"));
-          } else {
-            const blob = imageDataUriToBlob(image.url);
-            const uploaded = await appCtx.api.uploadImageFile({
-              imageFile: blob,
-            });
-            resolve(uploaded);
-          }
-        } catch (err) {
-          reject(err);
-        } finally {
-          cleanup();
-        }
-      }
-    });
-    input.addEventListener("cancel", () => {
-      resolve(undefined);
-      cleanup();
-    });
-    input.click();
-  });
-}
-
-export function getCmsImageUrl(uploaded: ImageUploadResponse) {
-  const imgId = ensure(last(uploaded.dataUri.split("/")), "Expected imgId");
-  let imgUrl = uploaded.dataUri;
-
-  if (!uploaded.mimeType?.includes("svg")) {
-    imgUrl = `${
-      DEVFLAGS.imgOptimizerHost
-    }/img-optimizer/v1/img?src=${encodeURIComponent(imgId)}&f=webp&q=75`;
-    if (uploaded.width > 3840) {
-      // Cap width at 3840
-      imgUrl += "&w=3840";
-    }
-  }
-
-  return imgUrl;
-}
 
 function getImageAssetsPermissions(studioCtx: StudioCtx) {
   const panelPermission = studioCtx.getLeftTabPermission("images");

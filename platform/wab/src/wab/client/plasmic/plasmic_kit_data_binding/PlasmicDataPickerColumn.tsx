@@ -14,20 +14,50 @@
 import * as React from "react";
 
 import {
+  Flex as Flex__,
+  MultiChoiceArg,
+  PlasmicDataSourceContextProvider as PlasmicDataSourceContextProvider__,
+  PlasmicIcon as PlasmicIcon__,
+  PlasmicImg as PlasmicImg__,
+  PlasmicLink as PlasmicLink__,
+  PlasmicPageGuard as PlasmicPageGuard__,
+  SingleBooleanChoiceArg,
+  SingleChoiceArg,
+  Stack as Stack__,
+  StrictProps,
+  Trans as Trans__,
   classNames,
   createPlasmicElementProxy,
   deriveRenderOpts,
-  Flex as Flex__,
+  ensureGlobalVariants,
+  generateOnMutateForSpec,
+  generateStateOnChangeProp,
+  generateStateOnChangePropForCodeComponents,
+  generateStateValueProp,
+  get as $stateGet,
   hasVariant,
+  initializeCodeComponentStates,
+  initializePlasmicStates,
+  makeFragment,
+  omit,
+  pick,
   renderPlasmicSlot,
-  SingleBooleanChoiceArg,
-  StrictProps,
+  set as $stateSet,
+  useCurrentUser,
   useDollarState,
+  usePlasmicTranslator,
+  useTrigger,
+  wrapWithClassName
 } from "@plasmicapp/react-web";
-import { useDataEnv } from "@plasmicapp/react-web/lib/host";
+import {
+  DataCtxReader as DataCtxReader__,
+  useDataEnv,
+  useGlobalActions
+} from "@plasmicapp/react-web/lib/host";
 
-import DataPickerColumnItem from "../../components/sidebar-tabs/DataBinding/DataPickerColumnItem"; // plasmic-import: fa3uzsyXr0/component
 import Button from "../../components/widgets/Button"; // plasmic-import: SEF-sRmSoqV5c/component
+import DataPickerColumnItem from "../../components/sidebar-tabs/DataBinding/DataPickerColumnItem"; // plasmic-import: fa3uzsyXr0/component
+import { _useGlobalVariants } from "./plasmic"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/projectModule
 import { _useStyleTokens } from "./PlasmicStyleTokensProvider"; // plasmic-import: w2GXN278dkQ2gQTVQnPehW/styleTokensProvider
 
 import "@plasmicapp/react-web/lib/plasmic.css";
@@ -36,6 +66,7 @@ import "./plasmic_plasmic_kit_data_binding.css"; // plasmic-import: w2GXN278dkQ2
 import sty from "./PlasmicDataPickerColumn.module.css"; // plasmic-import: xmF37LmWYE/css
 
 import PlaySvgIcon from "../plasmic_kit/PlasmicIcon__PlaySvg"; // plasmic-import: j39GoLwZnf7-v/icon
+import ChevronDownSvgIcon from "../plasmic_kit_icons/icons/PlasmicIcon__ChevronDownSvg"; // plasmic-import: xZrB9_0ir/icon
 
 createPlasmicElementProxy;
 
@@ -97,7 +128,7 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
 
   const $props = {
     ...args,
-    ...variants,
+    ...variants
   };
 
   const $ctx = useDataEnv?.() || {};
@@ -110,15 +141,15 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
         path: "isWide",
         type: "private",
         variableType: "variant",
-        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.isWide,
+        initFunc: ({ $props, $state, $queries, $q, $ctx }) => $props.isWide
       },
       {
         path: "previewSteps",
         type: "private",
         variableType: "variant",
         initFunc: ({ $props, $state, $queries, $q, $ctx }) =>
-          $props.previewSteps,
-      },
+          $props.previewSteps
+      }
     ],
     [$props, $ctx, $refs]
   );
@@ -128,7 +159,7 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
     $ctx,
     $queries: {},
     $q: {},
-    $refs,
+    $refs
   });
 
   const styleTokensClassNames = _useStyleTokens();
@@ -152,7 +183,7 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
             $state,
             "previewSteps",
             "previewSteps"
-          ),
+          )
         }
       )}
     >
@@ -164,7 +195,7 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
             $state,
             "previewSteps",
             "previewSteps"
-          ),
+          )
         })}
         startIcon={
           <PlaySvgIcon
@@ -194,7 +225,7 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
             $state,
             "previewSteps",
             "previewSteps"
-          ),
+          )
         })}
       >
         {renderPlasmicSlot({
@@ -241,7 +272,7 @@ function PlasmicDataPickerColumn__RenderFunc(props: {
               />
             </React.Fragment>
           ),
-          value: args.children,
+          value: args.children
         })}
       </div>
     </div>
@@ -253,7 +284,7 @@ const PlasmicDescendants = {
   runAllSteps: ["runAllSteps", "svg", "text"],
   svg: ["svg"],
   text: ["text"],
-  freeBox: ["freeBox"],
+  freeBox: ["freeBox"]
 } as const;
 type NodeNameType = keyof typeof PlasmicDescendants;
 type DescendantsType<T extends NodeNameType> =
@@ -277,8 +308,9 @@ type NodeComponentProps<T extends NodeNameType> =
     variants?: PlasmicDataPickerColumn__VariantsArgs;
     args?: PlasmicDataPickerColumn__ArgsType;
     overrides?: NodeOverridesType<T>;
-  } & // Specify variants directly as props
-  Omit<PlasmicDataPickerColumn__VariantsArgs, ReservedPropsType> &
+  } &
+    // Specify variants directly as props
+    Omit<PlasmicDataPickerColumn__VariantsArgs, ReservedPropsType> &
     // Specify args directly as props
     Omit<PlasmicDataPickerColumn__ArgsType, ReservedPropsType> &
     // Specify overrides for each element directly as props
@@ -303,7 +335,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
           name: nodeName,
           descendantNames: PlasmicDescendants[nodeName],
           internalArgPropNames: PlasmicDataPickerColumn__ArgProps,
-          internalVariantPropNames: PlasmicDataPickerColumn__VariantProps,
+          internalVariantPropNames: PlasmicDataPickerColumn__VariantProps
         }),
       [props, nodeName]
     );
@@ -311,7 +343,7 @@ function makeNodeComponent<NodeName extends NodeNameType>(nodeName: NodeName) {
       variants,
       args,
       overrides,
-      forNode: nodeName,
+      forNode: nodeName
     });
   };
   if (nodeName === "root") {
@@ -334,7 +366,7 @@ export const PlasmicDataPickerColumn = Object.assign(
 
     // Metadata about props expected for PlasmicDataPickerColumn
     internalVariantProps: PlasmicDataPickerColumn__VariantProps,
-    internalArgProps: PlasmicDataPickerColumn__ArgProps,
+    internalArgProps: PlasmicDataPickerColumn__ArgProps
   }
 );
 

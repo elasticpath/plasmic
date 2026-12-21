@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import { test } from "../fixtures/test";
 
 import bundles from "../bundles";
-import { goToProject } from "../utils/studio-utils";
+import { clickInCanvas, goToProject } from "../utils/studio-utils";
 
 const BUNDLE_NAME = "state-management";
 
@@ -18,7 +18,7 @@ test.describe("interactions-event-handlers", () => {
     await apiClient.removeProjectAfterTest(
       projectId,
       "user2@example.com",
-      "!53kr3tz!"
+      "!53kr3tz!",
     );
   });
 
@@ -36,9 +36,7 @@ test.describe("interactions-event-handlers", () => {
       { name: "message", type: "text" },
     ]);
 
-    await contentFrame
-      .locator("text=invoke event handler")
-      .click({ force: true });
+    await clickInCanvas(contentFrame.locator("text=invoke event handler"));
 
     await models.studio.rightPanel.addComplexInteraction("onClick", [
       {
@@ -62,9 +60,7 @@ test.describe("interactions-event-handlers", () => {
       .contentFrame();
 
     await page.waitForTimeout(2_000);
-    await contentFrame2
-      .locator(':text("invoke event handler")')
-      .click({ force: true });
+    await clickInCanvas(contentFrame2.locator(':text("invoke event handler")'));
 
     await models.studio.rightPanel.addComplexInteraction("onIncrement", [
       {
@@ -87,26 +83,26 @@ test.describe("interactions-event-handlers", () => {
 
     await models.studio.withinLiveMode(async (liveFrame) => {
       await expect(
-        liveFrame.locator("#plasmic-app div").getByText("5")
+        liveFrame.locator("#plasmic-app div").getByText("5"),
       ).toBeVisible();
       await expect(
-        liveFrame.locator("#plasmic-app div").getByText("none")
-      ).toBeVisible();
-
-      await liveFrame.locator("text=invoke event handler").click();
-      await expect(
-        liveFrame.locator("#plasmic-app div").getByText("6")
-      ).toBeVisible();
-      await expect(
-        liveFrame.locator("#plasmic-app div").getByText("Last number: 5")
+        liveFrame.locator("#plasmic-app div").getByText("none"),
       ).toBeVisible();
 
       await liveFrame.locator("text=invoke event handler").click();
       await expect(
-        liveFrame.locator("#plasmic-app div").getByText("7")
+        liveFrame.locator("#plasmic-app div").getByText("6"),
       ).toBeVisible();
       await expect(
-        liveFrame.locator("#plasmic-app div").getByText("Last number: 6")
+        liveFrame.locator("#plasmic-app div").getByText("Last number: 5"),
+      ).toBeVisible();
+
+      await liveFrame.locator("text=invoke event handler").click();
+      await expect(
+        liveFrame.locator("#plasmic-app div").getByText("7"),
+      ).toBeVisible();
+      await expect(
+        liveFrame.locator("#plasmic-app div").getByText("Last number: 6"),
       ).toBeVisible();
     });
   });

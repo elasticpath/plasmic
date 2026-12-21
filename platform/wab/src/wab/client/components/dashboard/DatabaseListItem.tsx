@@ -1,7 +1,8 @@
-import { promptMoveToWorkspace } from "@/wab/client/components/dashboard/dashboard-actions";
 import EditableResourceName from "@/wab/client/components/EditableResourceName";
 import { PublicLink } from "@/wab/client/components/PublicLink";
+import { promptMoveToWorkspace } from "@/wab/client/components/dashboard/dashboard-actions";
 import { reactConfirm } from "@/wab/client/components/quick-modals";
+import { FormattedTime } from "@/wab/client/components/time/FormattedTime";
 import { Matcher } from "@/wab/client/components/view-common";
 import { ClickStopper } from "@/wab/client/components/widgets";
 import Textbox from "@/wab/client/components/widgets/Textbox";
@@ -15,14 +16,13 @@ import {
   ApiPermission,
   ApiWorkspace,
 } from "@/wab/shared/ApiSchema";
-import { assert } from "@/wab/shared/common";
 import { accessLevelRank } from "@/wab/shared/EntUtil";
+import { assert } from "@/wab/shared/common";
 import { getAccessLevelToResource } from "@/wab/shared/perms";
 import { APP_ROUTES } from "@/wab/shared/route/app-routes";
-import { fillRoute } from "@/wab/shared/route/route";
+import { formatRelative, toInstant } from "@/wab/shared/utils/date-utils";
 import { HTMLElementRefOf } from "@plasmicapp/react-web";
 import { Menu, notification } from "antd";
-import moment from "moment";
 import * as React from "react";
 
 export interface DatabaseListItemProps {
@@ -36,7 +36,7 @@ export interface DatabaseListItemProps {
 
 function DatabaseListItem_(
   props: DatabaseListItemProps,
-  ref: HTMLElementRefOf<"a">
+  ref: HTMLElementRefOf<"a">,
 ) {
   const { className, database, matcher, perms, workspace, onUpdate, ...rest } =
     props;
@@ -45,22 +45,40 @@ function DatabaseListItem_(
   const accessLevel = getAccessLevelToResource(
     { type: "workspace", resource: workspace },
     appCtx.selfInfo,
-    perms
+    perms,
   );
 
   return (
     <PlasmicDatabaseListItem
       root={{
-        as: PublicLink,
+        // Move Link to be a sibling to avoid nested focus inside <a>
+        as: "div",
         props: {
-          ref,
           className,
-          href: fillRoute(APP_ROUTES.cmsRoot, {
-            databaseId: database.id,
-          }),
+          href: undefined,
+          platform: undefined,
         },
+        wrapChildren: (children) => (
+          <>
+            <PublicLink
+              ref={ref}
+              aria-label={database.name}
+              className="stretched-link"
+              href={APP_ROUTES.cmsRoot.fill({ databaseId: database.id })}
+            />
+            {children}
+          </>
+        ),
       }}
-      timestamp={`updated ${moment(database.updatedAt).fromNow()}`}
+      timestamp={
+        <span>
+          updated{" "}
+          <FormattedTime
+            value={toInstant(database.updatedAt)}
+            format={formatRelative}
+          />
+        </span>
+      }
       shared={{ render: () => null }}
       editableName={{
         render: () => (
@@ -125,14 +143,14 @@ function DatabaseListItem_(
                         appCtx,
                         workspace.id,
                         false,
-                        "Move"
+                        "Move",
                       );
                       if (response === undefined) {
                         return;
                       }
                       assert(
                         response.result === "workspace",
-                        "Expected workspace to move CMS into."
+                        "Expected workspace to move CMS into.",
                       );
                       await appCtx.api.updateCmsDatabase(database.id, {
                         workspaceId: response.workspace.id,

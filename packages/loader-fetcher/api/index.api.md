@@ -12,7 +12,6 @@ export class Api {
             token: string;
         }[];
         host?: string;
-        apiHost?: string;
         cdnHost?: string;
         nativeFetch?: boolean;
         manualRedirect?: boolean;
@@ -30,6 +29,7 @@ export class Api {
         i18nKeyScheme?: "content" | "hash" | "path";
         i18nTagPrefix?: string;
         skipHead?: boolean;
+        minRevs?: Record<string, number>;
     }): Promise<LoaderBundleOutput>;
     // (undocumented)
     getChunksUrl(bundle: LoaderBundleOutput, modules: CodeModule[]): string;
@@ -99,10 +99,11 @@ export interface ExperimentSlice extends Slice {
 
 // @public (undocumented)
 export interface FetcherOptions {
-    apiHost?: string;
     // (undocumented)
     cache?: LoaderBundleCache;
+    // (undocumented)
     cdnHost?: string;
+    // (undocumented)
     host?: string;
     // (undocumented)
     i18n?: {
@@ -157,6 +158,9 @@ export interface GlobalGroupMeta {
 
 // @public (undocumented)
 export function internal_getCachedBundleInNodeServer(opts: FetcherOptions): LoaderBundleOutput | undefined;
+
+// @public
+export function internal_setPreviewMinRev(projectId: string, revisionNum: number): void;
 
 // @public (undocumented)
 export interface LoaderBundleCache {

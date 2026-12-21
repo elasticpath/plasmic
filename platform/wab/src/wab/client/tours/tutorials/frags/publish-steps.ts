@@ -2,7 +2,6 @@ import { apiKey } from "@/wab/client/api";
 import { SimpleConfetti } from "@/wab/client/components/SimpleConfetti";
 import { topFrameTourSignals } from "@/wab/client/components/TopFrame/TopFrameChrome";
 import { TutorialEventsType } from "@/wab/client/tours/tutorials/tutorials-events";
-import { sleep } from "@/wab/client/tours/tutorials/tutorials-helpers";
 import {
   STUDIO_ELEMENTS_TARGETS,
   TOPFRAME_ELEMENTS_TARGETS,
@@ -13,8 +12,8 @@ import {
   TopFrameTutorialStep,
 } from "@/wab/client/tours/tutorials/tutorials-types";
 import { RevalidatePlasmicHostingResponse } from "@/wab/shared/ApiSchema";
+import { assert, delay } from "@/wab/shared/common";
 import { APP_ROUTES } from "@/wab/shared/route/app-routes";
-import { fillRoute } from "@/wab/shared/route/route";
 import { notification } from "antd";
 import { createElement } from "react";
 import { render } from "react-dom";
@@ -57,7 +56,14 @@ The easiest way to publish is by using Plasmic's built-in hosting provider.
       return event.type === TutorialEventsType.AddWebsiteButtonClicked;
     },
     onNext: async (ctx) => {
-      await ctx.appCtx.api.setSubdomainForProject(ctx.domain, ctx.projectId);
+      const { freeSubdomain } = await ctx.appCtx.api.getDomainsForProject(
+        ctx.projectId,
+      );
+      const { status } = await ctx.appCtx.api.setSubdomainForProject(
+        freeSubdomain,
+        ctx.projectId,
+      );
+      assert(status === "DomainUpdated", `Could not set up hosting: ${status}`);
       await mutate(apiKey("getDomainsForProject", ctx.projectId));
     },
     placement: "left",
@@ -66,7 +72,7 @@ The easiest way to publish is by using Plasmic's built-in hosting provider.
     name: "plasmic-hosting-subsection",
     target: TOPFRAME_ELEMENTS_TARGETS.plasmicHostingSubsection,
     content: `
-Plasmic Hosting lets you deploy to a custom domain for free, or to a default *.plasmic.run domain.
+Plasmic Hosting lets you connect a custom domain or use an automatically generated *.plasmic.run address for free. Choosing your own *.plasmic.run name requires a paid plan.
 
 Here we've configured the app to deploy to <https://{APP_DOMAIN}>.
 `,
@@ -139,7 +145,7 @@ And don't forget to:
     });
   },
   onSecondary: async () => {
-    location.href = fillRoute(APP_ROUTES.dashboard, {});
+    location.href = APP_ROUTES.dashboard.fill({});
   },
   secondaryButtonText: "Exit to dashboard",
 };
@@ -199,7 +205,7 @@ export function triggerPublishModalStep({
     onNext: async (ctx: OnNextCtx) => {
       await ctx.topFrameApi.setShowPublishModal(true);
       await ctx.topFrameApi.setKeepPublishModalOpen(true);
-      await sleep(250);
+      await delay(250);
       await ctx.topFrameApi.setOnboardingTour({
         tour: topFrameTour,
         run: true,

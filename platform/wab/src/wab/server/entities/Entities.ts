@@ -2,7 +2,6 @@
 // TODO Use real UUID type, both in PG and in Typescript.
 
 import { getEncryptionKey } from "@/wab/server/secrets";
-import type { TutorialDbInfo } from "@/wab/server/tutorialdb/tutorialdb-utils";
 import { makeStableEncryptor } from "@/wab/server/util/crypt";
 import type {
   AppAuthProvider,
@@ -32,11 +31,13 @@ import type {
   StripePriceId,
   StripeSubscriptionId,
   TeamId,
+  TeamSubscriptionStatus,
   TeamWhiteLabelInfo,
   UserId,
   UserWhiteLabelInfo,
   WorkspaceId,
 } from "@/wab/shared/ApiSchema";
+import type { Bundle } from "@/wab/shared/bundles";
 import { Dict } from "@/wab/shared/collections";
 import type { DataSourceType } from "@/wab/shared/data-sources-meta/data-source-registry";
 import type { OperationTemplate } from "@/wab/shared/data-sources-meta/data-sources";
@@ -44,11 +45,17 @@ import { WebhookHeader } from "@/wab/shared/db-json-blobs";
 import type { AccessLevel, GrantableAccessLevel } from "@/wab/shared/EntUtil";
 import { LocalizationKeyScheme } from "@/wab/shared/localization";
 import { UiConfig } from "@/wab/shared/ui-config-utils";
-import { IsEmail, IsJSON, IsOptional, validateOrReject } from "class-validator";
+import {
+  IsEmail,
+  IsJSON,
+  IsOptional,
+  ValidateIf,
+  validateOrReject,
+} from "class-validator";
 import { ISession } from "connect-typeorm";
 import Cryptr from "cryptr";
 import _ from "lodash";
-import type { Opaque } from "type-fest";
+import type { Tagged } from "type-fest";
 import {
   BeforeInsert,
   BeforeUpdate,
@@ -64,7 +71,7 @@ import {
   Unique,
 } from "typeorm";
 
-function normalizeJson(x, mapping = { model: "json" }) {
+function normalizeJson(x, parsedModel?: Bundle) {
   return _(x)
     .toPairs()
     .map(([k, v]) => [
@@ -72,10 +79,10 @@ function normalizeJson(x, mapping = { model: "json" }) {
       v === null || v === undefined
         ? null
         : v instanceof Date
-        ? v.toISOString()
-        : mapping[k] === "json"
-        ? JSON.parse(v)
-        : v,
+          ? v.toISOString()
+          : k === "model"
+            ? (parsedModel ?? JSON.parse(v))
+            : v,
     ])
     .fromPairs()
     .value();
@@ -94,9 +101,9 @@ export class ExpressSession implements ISession {
   json: string;
 }
 
-export abstract class Base<IdTag> {
+export abstract class Base<IdTag extends PropertyKey> {
   @PrimaryColumn({ type: "text" })
-  id: Opaque<string, IdTag>;
+  id: Tagged<string, IdTag>;
 
   @Column("timestamptz") createdAt: Date;
   @Column("timestamptz") updatedAt: Date;
@@ -128,7 +135,7 @@ export abstract class Base<IdTag> {
   }
 }
 
-abstract class OrgChild<IdTag> extends Base<IdTag> {
+abstract class OrgChild<IdTag extends PropertyKey> extends Base<IdTag> {
   @ManyToOne(() => Org, { eager: true })
   org: Org | null;
 
@@ -165,6 +172,16 @@ export class Team extends Base<"TeamId"> {
   @Column("integer", { nullable: true })
   seats: number | null;
 
+  // How many AI credits does the team get per month?
+  // - null if on free tier
+  @Column("integer", { nullable: true })
+  monthlyAiCredits: number | null;
+
+  // How many GB of CDN usage does the team get per month?
+  // - null if on free tier
+  @Column("integer", { nullable: true })
+  monthlyCdnGb: number | null;
+
   @ManyToOne(() => FeatureTier)
   featureTier: FeatureTier | null;
 
@@ -179,6 +196,11 @@ export class Team extends Base<"TeamId"> {
 
   @Column("text", { nullable: true })
   billingFrequency: BillingFrequency | null;
+
+  // Stripe subscription's billing_cycle_anchor, which aligns its billing periods
+  // - null if no Stripe subscription
+  @Column("timestamptz", { nullable: true })
+  billingCycleAnchor: Date | null;
 
   @Column("timestamptz", { nullable: true })
   trialStartDate: Date | null;
@@ -208,6 +230,29 @@ export class Team extends Base<"TeamId"> {
 
   @ManyToOne((_type) => Team)
   parentTeam: Team | null;
+}
+
+@Entity("subscription_status")
+@Index("subscription_status_team_updated", ["teamId", "updatedAt"])
+export class SubscriptionStatusRecord extends Base<"SubscriptionStatusRecordId"> {
+  @ManyToOne(() => Team, { onDelete: "CASCADE" })
+  team?: Team;
+
+  @Column("text")
+  teamId: TeamId;
+
+  @Column("text", { nullable: true })
+  stripeSubscriptionId: StripeSubscriptionId | null;
+
+  @Column("text")
+  status: TeamSubscriptionStatus;
+
+  @Column("timestamptz", { nullable: true })
+  blockWarningSentAt: Date | null;
+
+  // Applies while this subscription remains past due, null uses the automatic deadline.
+  @Column("text", { name: "past_due_phase_override", nullable: true })
+  pastDuePhaseOverride: "grace" | "blocked" | null;
 }
 
 @Entity()
@@ -253,6 +298,9 @@ export class User extends OrgChild<"UserId"> {
   @Column("text", { select: false }) bcrypt: string | undefined;
   @Column("timestamptz", { nullable: true })
   permanentlyDeletedAt: Date | null;
+
+  @Column("timestamptz", { nullable: true, select: false })
+  freeTrialStartedAt: Date | null;
 
   /**
    * For now, we can only reference URLs from elsewhere, and not
@@ -431,9 +479,6 @@ export class PartialRevisionCache extends Base<"PartialRevisionCacheId"> {
 
   @ManyToOne(() => ProjectRevision, { onDelete: "CASCADE" })
   projectRevision: ProjectRevision | null;
-
-  @Column("text", { array: true, nullable: true })
-  modifiedComponentIids: string[] | null;
 
   @Index()
   @Column("text")
@@ -617,8 +662,23 @@ export class PkgVersion extends Base<"PkgVersionId"> {
   version: string;
 
   @Column("text")
+  @ValidateIf(
+    (pkg: PkgVersion) =>
+      pkg.model === undefined || pkg.model !== pkg.#serializedModel,
+  )
   @IsJSON()
   model: string;
+
+  #serializedModel?: string;
+
+  toJSONWithModel(model: Bundle) {
+    return normalizeJson(this, model);
+  }
+
+  setModelFromBundle(bundle: Bundle) {
+    this.model = JSON.stringify(bundle);
+    this.#serializedModel = this.model;
+  }
 
   @Column("integer", { nullable: true })
   @Index()
@@ -683,11 +743,7 @@ export class LoaderPublishment extends Base<"LoaderPublishmentId"> {
 }
 
 export type OauthTokenProvider =
-  | "google"
-  | "okta"
-  | "ping"
-  | "airtable"
-  | "google-sheets";
+  "google" | "okta" | "ping" | "airtable" | "google-sheets";
 
 const cryptr = new Cryptr(getEncryptionKey());
 const encryptTransformer = {
@@ -777,12 +833,12 @@ export class TemporaryTeamApiToken extends Base<"TemporaryTeamApiTokenId"> {
   token: string;
 }
 
-export type PermissionId = Opaque<string, "PermissionId">;
+export type PermissionId = Tagged<string, "PermissionId">;
 
 @Entity()
 @Check(`("userId" is not null) <> ("email" is not null)`)
 @Check(
-  `("projectId" is not null)::int + ("workspaceId" is not null)::int + ("teamId" is not null)::int = 1`
+  `("projectId" is not null)::int + ("workspaceId" is not null)::int + ("teamId" is not null)::int = 1`,
 )
 export class Permission extends Base<"PermissionId"> {
   @ManyToOne(() => Project)
@@ -946,6 +1002,10 @@ export class FeatureTier extends Base<"FeatureTierId"> {
   @Column("integer", { default: 1000000000 /* 1B */ }) monthlyViews: number;
   // If can access analytics page
   @Column("boolean", { default: false }) analytics: boolean;
+  // AI credits allowed per month for each seat in the team, null if not set
+  @Column("integer", { nullable: true }) monthlyAiCreditsPerSeat: number | null;
+  // GB of CDN usage allowed per month for a team, null if not set
+  @Column("integer", { nullable: true }) monthlyCdnGb: number | null;
 }
 
 @Entity()
@@ -1020,22 +1080,17 @@ export class SsoConfig extends Base<"SsoConfigId"> {
 
   @Column("jsonb")
   config: Record<string, any>;
-
-  @Column("jsonb", { nullable: true })
-  whitelabelConfig: Record<string, any> | null;
 }
 
 export type KeyValueNamespace =
-  | "hosting-hit"
-  | "copilot-cache"
-  | "notification-settings";
+  "hosting-hit" | "copilot-cache" | "notification-settings";
 
 export interface HostingHit {
   path: string;
   hit: boolean;
 }
 
-export type GenericKeyValueId = Opaque<string, "GenericKeyValueId">;
+export type GenericKeyValueId = Tagged<string, "GenericKeyValueId">;
 
 @Entity()
 @Index(["namespace", "key"])
@@ -1084,7 +1139,7 @@ export class CopilotInteraction extends Base<"CopilotInteractionId"> {
   fullPromptSnapshot: string;
 
   @Column("text")
-  model: "gpt" | "claude";
+  model: string;
 
   @ManyToOne(() => Project)
   project: Project | null;
@@ -1286,7 +1341,7 @@ export class CommentThread extends Base<"CommentThreadId"> {
 
   @OneToMany(
     () => CommentThreadHistory,
-    (commentThreadHistory) => commentThreadHistory.commentThread
+    (commentThreadHistory) => commentThreadHistory.commentThread,
   )
   commentThreadHistories: CommentThreadHistory[];
 
@@ -1628,14 +1683,6 @@ export class AppAccessRegistry extends Base<"AppAccessRegistryId"> {
 }
 
 @Entity()
-export class TutorialDb extends Base<"TutorialDbId"> {
-  @Column("jsonb", {
-    transformer: [jsonTransformer, encryptTransformer],
-  })
-  info: TutorialDbInfo;
-}
-
-@Entity()
 export class PromotionCode {
   @PrimaryColumn({ type: "text" })
   id: string;
@@ -1699,6 +1746,3 @@ export class TeamDiscourseInfo extends Base<"TeamDiscourseInfo"> {
   @Column({ nullable: false, type: "integer" })
   groupId: number;
 }
-
-// Import any additional database tables
-require("./CustomEntities");

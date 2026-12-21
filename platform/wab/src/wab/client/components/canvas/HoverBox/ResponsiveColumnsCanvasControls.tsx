@@ -5,10 +5,10 @@ import { getElementBounds } from "@/wab/client/dom-utils";
 import { reportError } from "@/wab/client/ErrorNotifications";
 import { ViewCtx } from "@/wab/client/studio-ctx/view-ctx";
 import { useForceUpdate } from "@/wab/client/useForceUpdate";
-import { ensure, NullOrUndefinedValueError } from "@/wab/shared/common";
 import { useSignalListener } from "@/wab/commons/components/use-signal-listener";
-import { computeDefinedIndicator } from "@/wab/shared/defined-indicator";
+import { ensure, NullOrUndefinedValueError } from "@/wab/shared/common";
 import { isTplColumns, TplColumnsTag } from "@/wab/shared/core/tpls";
+import { computeDefinedIndicator } from "@/wab/shared/defined-indicator";
 import { observer } from "mobx-react";
 import * as React from "react";
 
@@ -21,7 +21,7 @@ export const ResponsiveColumnsCanvasControls = observer(
     const [dragState, setDragState] = React.useState<
       | {
           index: number;
-          cols: number[];
+          cols: ReadonlyArray<number>;
         }
       | undefined
     >(undefined);
@@ -36,8 +36,8 @@ export const ResponsiveColumnsCanvasControls = observer(
     if (!columnsConfig) {
       reportError(
         new NullOrUndefinedValueError(
-          "[rc] - columnsConfig expected to be truthy"
-        )
+          "[rc] - columnsConfig expected to be truthy",
+        ),
       );
       return null;
     }
@@ -48,9 +48,12 @@ export const ResponsiveColumnsCanvasControls = observer(
 
     const zoom = viewCtx.studioCtx.zoom;
 
-    const elt = viewCtx.focusedDomElt();
-    const rect = getElementBounds(ensure(elt));
-    const contentRect = getContentOnlyRect(ensure(elt), {
+    const elt = ensure(
+      viewCtx.focusedDomElt(),
+      "Expected a focused element to position the column controls",
+    );
+    const rect = getElementBounds(elt);
+    const contentRect = getContentOnlyRect(elt, {
       origin: {
         top: 0,
         left: 0,
@@ -61,7 +64,7 @@ export const ResponsiveColumnsCanvasControls = observer(
       studioCtx.site,
       viewCtx.currentComponent(),
       effectiveVs.getColumnsConfigSource(),
-      viewCtx.variantTplMgr().getTargetIndicatorComboForNode(tpl)
+      viewCtx.variantTplMgr().getTargetIndicatorComboForNode(tpl),
     );
 
     const { isDisabled } = shouldBeDisabled({
@@ -97,5 +100,5 @@ export const ResponsiveColumnsCanvasControls = observer(
         />
       </div>
     );
-  }
+  },
 );

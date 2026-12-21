@@ -1,9 +1,3 @@
-import { ExecaChildProcess } from "execa";
-import fs from "fs";
-import { copySync } from "fs-extra";
-import getPort from "get-port";
-import path from "path";
-import tmp from "tmp";
 import { getEnvVar, PNPM_CACHE_DIR } from "../env";
 import { CraEnv, ProjectContext } from "../playwright-tests/setup-utils";
 import {
@@ -12,6 +6,12 @@ import {
   waitUntilServerDown,
   waitUntilServerUp,
 } from "../utils";
+import { ExecaChildProcess } from "execa";
+import fs from "fs";
+import { copySync } from "fs-extra";
+import getPort from "get-port";
+import path from "path";
+import tmp from "tmp";
 
 export interface CraContext {
   projectId: string;
@@ -32,7 +32,7 @@ export async function setupCra(opts: {
   const { bundleFile, projectName } = opts;
   const { projectId, projectToken } = await uploadProject(
     bundleFile,
-    projectName
+    projectName,
   );
   const { name: tmpdir, removeCallback: tmpdirCleanup } = tmp.dirSync({
     unsafeCleanup: true,
@@ -47,7 +47,7 @@ export async function setupCra(opts: {
       reactVersion: opts.reactVersion,
       loaderReactVersion: opts.loaderReactVersion,
     },
-    tmpdir
+    tmpdir,
   );
 
   return {
@@ -69,10 +69,12 @@ export async function teardownCra(ctx: CraContext) {
 export async function setupCraServer(
   project: ProjectContext,
   env: CraEnv,
-  tmpdir: string
+  tmpdir: string,
 ) {
   // Limit concurrency to avoid Verdaccio overload. Reducing CI workers is another option.
-  const pnpmCiFlags = `--store-dir "${PNPM_CACHE_DIR}" --network-concurrency=8 --fetch-retries=5`;
+  // pnpm 12 accepts these settings as flags on some commands only (`update`
+  // rejects --network-concurrency), but as --config.<key> on every command.
+  const pnpmCiFlags = `--store-dir "${PNPM_CACHE_DIR}" --config.network-concurrency=8 --config.fetch-retries=5`;
   const template = env.template ?? "template";
   const reactVersion = env.reactVersion ?? "18";
   const templateDir = path.resolve(path.join(__dirname, template));
@@ -86,7 +88,7 @@ export async function setupCraServer(
 
   await runCommand(
     `pnpm install --frozen-lockfile ${pnpmCiFlags}`,
-    pnpmOptions
+    pnpmOptions,
   );
 
   const updatePackages = [
@@ -96,12 +98,12 @@ export async function setupCraServer(
     `react@${reactVersion}`,
     `react-dom@${reactVersion}`,
     `@types/react@${reactVersion}`,
-    `@types/react-dom@${reactVersion}`
+    `@types/react-dom@${reactVersion}`,
   );
 
   await runCommand(
     `pnpm update ${updatePackages.join(" ")} ${pnpmCiFlags}`,
-    pnpmOptions
+    pnpmOptions,
   );
 
   const codegenHost = getEnvVar("WAB_HOST");
@@ -115,7 +117,7 @@ export async function setupCraServer(
         },
       ],
       host: codegenHost,
-    })
+    }),
   );
 
   const port = await getPort();
@@ -149,7 +151,7 @@ export async function teardownCraServer(ctx: {
 }) {
   const { server, host } = ctx;
   console.log(
-    `Tearing down create-react-app at ${host} (pid ${server.pid})...`
+    `Tearing down create-react-app at ${host} (pid ${server.pid})...`,
   );
   server.kill("SIGINT");
 
