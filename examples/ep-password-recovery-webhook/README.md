@@ -203,10 +203,10 @@ live one-time-password event includes that object was not recorded
 separately. Treat the raw body as secret either way.
 
 This process logs only fixed codes (`accepted`, `auth_rejected`,
-`email_failed`, `email_deadline`, and the other codes below). It does not
-log the body, the recovery one-time password, the recipient, the recovery
-URL, or the secret. That does not protect copies made by infrastructure in
-front of it.
+`email_failed`, `email_deadline`, `invalid_recipient`, and the other codes
+below). It does not log the body, the recovery one-time password, the
+recipient, the recovery URL, or the secret. That does not protect copies
+made by infrastructure in front of it.
 
 ## Commerce Manager
 
@@ -242,6 +242,7 @@ recovery one-time passwords will cause that.
 | Message accepted, duplicate, ignored event, or ignored purpose | 204 | empty |
 | Secret missing or wrong | 401 | empty |
 | Event shape is not the verified `reset_password` payload | 400 | empty |
+| `reset_password` recipient is not a single bare mailbox | 400 | empty |
 | Authenticated body larger than 64 KiB | 413 | empty |
 | Method other than `POST` on `/` | 405 | empty |
 | Any other path | 404 | empty |
@@ -252,19 +253,22 @@ retry. The body stays empty so a response cannot echo the request.
 
 A `reset_password` event is malformed when `payload.purpose` is not a string,
 when `payload.one_time_password_token` is missing or empty, or when
-`payload.user_authentication_info.email` is not a single bare mailbox. A
-purpose nested only under `payload.data` does not match the structure that
-was verified and is rejected. Any other purpose string, including a
+`payload.user_authentication_info.email` is missing. A purpose nested only
+under `payload.data` does not match the structure that was verified and is
+rejected. Those cases log `malformed`. Any other purpose string, including a
 passwordless-login purpose, is ignored. The exact purpose string Elastic Path
 uses for passwordless login was not verified here.
 
-An authenticated `reset_password` event whose recipient is not a single bare
-mailbox returns HTTP 400 and does not send mail. That is intentional. HTTP
-204 would tell Elastic Path the delivery succeeded and the shopper would
-never receive the recovery email. HTTP 400 leaves the failure visible so an
-operator can inspect the event and the store's email field. Retries will
-keep failing until the recipient is a mailbox this process can send to. Do
-not treat that 400 as a successful recovery delivery.
+An authenticated `reset_password` event whose recipient is present but is not
+a single bare mailbox returns HTTP 400, logs `invalid_recipient`, and does
+not send mail. That is intentional. HTTP 204 would tell Elastic Path the
+delivery succeeded and the shopper would never receive the recovery email.
+HTTP 400 leaves the failure visible so an operator can inspect the event
+and the store's email field. The log line is only the fixed code
+`invalid_recipient`. It does not include the email address, the raw payload,
+the recovery one-time password, or the recovery link. Retries will keep
+failing until the recipient is a mailbox this process can send to. Do not
+treat that 400 as a successful recovery delivery.
 
 ## Duplicate deliveries
 
@@ -418,11 +422,14 @@ one-time password remains valid.
 - HTTP 401. The Commerce Manager secret and `WEBHOOK_SECRET` differ, or the
   header is absent. The process does not print either value. The body is
   not accepted as an event.
-- HTTP 400. The event name matched, but the payload did not have
-  `purpose`, a recovery one-time password, and a bare mailbox at the fields
-  above. An invalid recipient on a `reset_password` event is also HTTP 400,
-  so the missing recovery email is not silently acknowledged. A purpose
-  other than `reset_password` is HTTP 204, not 400.
+- HTTP 400 with log code `malformed`. The event name matched, but the
+  payload did not have `purpose`, a recovery one-time password, or a
+  recipient field at the fields above. A purpose other than `reset_password`
+  is HTTP 204, not 400.
+- HTTP 400 with log code `invalid_recipient`. The `reset_password` event
+  included a recipient that is not a single bare mailbox, such as a display
+  name or address list. No email is sent. The log does not include the
+  address, payload, recovery one-time password, or recovery link.
 - HTTP 204 and no message. The purpose was ignored, or this recovery
   one-time password was already mailed by this process.
 - HTTP 503. The email adapter failed, the send deadline expired, or another

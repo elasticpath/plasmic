@@ -73,7 +73,10 @@ function classify(parsed) {
   if (typeof otp !== "string" || otp.length === 0 || otp.length > 2048) {
     return { action: "malformed" };
   }
-  if (!isMailbox(recipient)) return { action: "malformed" };
+  if (!info || typeof info.email !== "string" || recipient.length === 0) {
+    return { action: "malformed" };
+  }
+  if (!isMailbox(recipient)) return { action: "invalid_recipient" };
   return { action: "deliver", otp, recipient };
 }
 
@@ -110,6 +113,9 @@ export async function handleWebhook(input) {
 
   const event = classify(parsed);
   if (event.action === "ignore") return outcome(204, event.code);
+  if (event.action === "invalid_recipient") {
+    return outcome(400, "invalid_recipient");
+  }
   if (event.action !== "deliver") return outcome(400, "malformed");
 
   const key = deliveryKey(event.otp);

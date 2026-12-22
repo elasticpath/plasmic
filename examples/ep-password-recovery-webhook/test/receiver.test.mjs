@@ -739,6 +739,57 @@ async function withServer(config, run) {
   }
 }
 
+test("HTTP rejects a display-name recipient without sending or logging secrets", async () => {
+  const logs = [];
+  const mail = [];
+  const displayNameRecipient = "Shopper <shopper@example.invalid>";
+  await withServer(
+    {
+      secret: SECRET,
+      resetPasswordUrl: RESET_URL,
+      dedupe: createDedupe(),
+      log(code) {
+        logs.push(code);
+      },
+      async send(message) {
+        mail.push(message);
+      },
+    },
+    async (port) => {
+      const response = await fetch(`http://127.0.0.1:${port}/`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-moltin-secret-key": SECRET,
+        },
+        body: JSON.stringify(
+          envelope({
+            payload: {
+              user_authentication_info: { email: displayNameRecipient },
+            },
+          })
+        ),
+      });
+      const text = await response.text();
+      assert.equal(response.status, 400);
+      assert.equal(text, "");
+      assert.equal(mail.length, 0);
+      assert.deepEqual(logs, ["invalid_recipient"]);
+      const visible = `${text}\n${logs.join("\n")}`;
+      for (const secret of [
+        displayNameRecipient,
+        EMAIL,
+        OTP,
+        SECRET,
+        RESET_URL,
+        `${RESET_URL}#token=${OTP}`,
+      ]) {
+        assert.equal(visible.includes(secret), false);
+      }
+    }
+  );
+});
+
 test("mailbox validation rejects address-list and display-name syntax", async () => {
   for (const value of [
     "shopper@example.invalid",
@@ -770,7 +821,7 @@ test("mailbox validation rejects address-list and display-name syntax", async ()
       })
     );
     assert.equal(result.status, 400);
-    assert.equal(result.code, "malformed");
+    assert.equal(result.code, "invalid_recipient");
   }
   assert.equal(hook.calls.length, 0);
 
