@@ -1,0 +1,17 @@
+{
+  "name": "ep-password-recovery-webhook",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Example host for Elastic Path password-recovery webhooks. Receives reset_password one-time passwords and sends a recovery link. Does not redeem them.",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.7"
+  }
+}

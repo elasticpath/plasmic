@@ -105,3 +105,19 @@ is meant to reflect what a customer installs.
 > locals — including the EP session and its access token — into the page source.
 > That does not happen in `next build` output. Don't run a dev server on a shared
 > host or against production Elastic Path credentials.
+
+## Password recovery email
+
+Password recovery request and password reset run in this storefront through
+the Elastic Path package. The package does not send the recovery message and
+does not register a webhook. The hosting application is responsible for
+delivering recovery emails. It can use the standalone
+[password-recovery webhook example](../ep-password-recovery-webhook/README.md)
+as one implementation.
+
+Point `RESET_PASSWORD_URL` at the full URL of the page that contains
+**EP Account Password Reset Form Provider**. The recovery request page is a
+separate page that contains **EP Account Password Recovery Request Form
+Provider**. Neither page should sit inside an authenticated-only gate. A
+shopper session, including an anonymous one, is still required when those
+forms submit.
