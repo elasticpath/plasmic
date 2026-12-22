@@ -4,7 +4,8 @@ This example is a small Node.js process a store hosts itself. Elastic Path
 calls it when a one-time password is created. If the event's purpose is
 `reset_password`, the process builds a recovery link and sends it through
 SMTP. It does not redeem the recovery one-time password, change a password,
-or sign the shopper in.
+or sign the shopper in. The hosting application sends that email. The
+Plasmic recovery and reset forms do not.
 
 The Elastic Path Plasmic package owns the Password Recovery Request form and
 the Password Reset form. It does not register this webhook and it does not
@@ -73,6 +74,7 @@ node --env-file=.env src/main.mjs
 ```
 
 The process listens on `HOST` and `PORT` (`127.0.0.1` and `8080` by default).
+`PORT` must be an integer from 1 to 65535.
 `GET /healthz` returns HTTP 200 with an empty body.
 `POST /` is the webhook. A valid `reset_password` delivery returns HTTP 204
 with an empty body after the message is accepted by the email adapter.
@@ -86,7 +88,7 @@ SMTP settings. A failed check writes one code such as `config_reset_url` or
 The link is:
 
 ```text
-<RESET_PASSWORD_URL>#token=<encodeURIComponent(otp)>
+<RESET_PASSWORD_URL>#token=<encodeURIComponent(recovery one-time password)>
 ```
 
 `RESET_PASSWORD_URL` must use HTTPS, except `http://localhost` and
@@ -219,7 +221,9 @@ not treated as an event.
 An integration that observes this event receives every one-time-password
 purpose, including passwordless login, not only `reset_password`. This
 receiver answers HTTP 204 for any other purpose and does not send mail for
-it. It also does not redeem those one-time passwords. Other subscribers on
+it. It also does not redeem those one-time passwords. A recognizable OTP
+event with another purpose is acknowledged even when the recovery
+one-time password or recipient field is absent. Other subscribers on
 the same store still receive the event.
 
 Coordinate with the owners of existing integrations before you add or change
@@ -228,7 +232,7 @@ as part of installing this example. A recovery one-time password can already
 be unusable if another subscriber redeems it. The shopper-facing symptom is
 a recovery message whose link immediately shows "This recovery link is
 invalid or has expired." A subscriber that redeems `reset_password`
-one-time passwords will cause that.
+recovery one-time passwords will cause that.
 
 ## Responses
 
@@ -254,14 +258,26 @@ was verified and is rejected. Any other purpose string, including a
 passwordless-login purpose, is ignored. The exact purpose string Elastic Path
 uses for passwordless login was not verified here.
 
+An authenticated `reset_password` event whose recipient is not a single bare
+mailbox returns HTTP 400 and does not send mail. That is intentional. HTTP
+204 would tell Elastic Path the delivery succeeded and the shopper would
+never receive the recovery email. HTTP 400 leaves the failure visible so an
+operator can inspect the event and the store's email field. Retries will
+keep failing until the recipient is a mailbox this process can send to. Do
+not treat that 400 as a successful recovery delivery.
+
 ## Duplicate deliveries
 
 Elastic Path's published integrations description says webhook delivery is
 at least once, that a non-2xx response or a response slower than 10 seconds
 is a failure, and that events can arrive concurrently and out of order. The
 envelope includes `id` and `attempt`. This receiver does not use `id` as the
-dedupe key. It is not verified that `id` is stable across retries, and this
-README does not state a retry schedule.
+dedupe key. It is not verified that `id` is stable across retries.
+
+One failed webhook delivery returned HTTP 404 and was observed three times,
+with approximately 12 seconds and 122 seconds between attempts. That single
+observation does not establish a guaranteed retry schedule or a maximum
+attempt count.
 
 The dedupe key is the SHA-256 of the recovery one-time password. The raw
 value is not stored. A second request with the same value, even with a
@@ -323,6 +339,9 @@ accepted and mailed:
 - Those fields were on `payload`, not under `payload.data`
 
 `fixtures/reset-password-event.json` uses that shape with synthetic values.
+`fixtures/unrelated-otp-purpose-event.json` is a recognizable OTP event whose
+purpose is the synthetic value `synthetic-unrelated-otp-purpose`. That
+purpose is not a verified Elastic Path passwordless-login string.
 `id`, `attempt`, and `integration` are included from the published webhook
 envelope. They are not required for delivery.
 
@@ -333,15 +352,15 @@ Not verified, so this README does not state them:
   the account-management token created after a successful redemption, not of
   the recovery one-time password.
 - That the envelope `id` is unchanged on retry.
-- A retry schedule or retry count.
+- A guaranteed retry schedule or maximum attempt count.
 - The purpose string used for passwordless login.
 - That every store returns the same email field when the password profile
   username is not an email address.
 
 A redemption that Elastic Path has accepted can consume the recovery
 one-time password even when the password update then fails. This webhook
-never redeems it. Ask the shopper to request a new link after a failed
-reset rather than assuming the same link can be reused.
+never redeems it. Ask the shopper to request a new recovery link after a
+failed reset rather than assuming the same recovery link can be reused.
 
 ## Local tests
 
@@ -401,7 +420,9 @@ one-time password remains valid.
   not accepted as an event.
 - HTTP 400. The event name matched, but the payload did not have
   `purpose`, a recovery one-time password, and a bare mailbox at the fields
-  above. A purpose other than `reset_password` is HTTP 204, not 400.
+  above. An invalid recipient on a `reset_password` event is also HTTP 400,
+  so the missing recovery email is not silently acknowledged. A purpose
+  other than `reset_password` is HTTP 204, not 400.
 - HTTP 204 and no message. The purpose was ignored, or this recovery
   one-time password was already mailed by this process.
 - HTTP 503. The email adapter failed, the send deadline expired, or another

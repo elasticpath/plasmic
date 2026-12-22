@@ -1,3 +1,5 @@
+import { isLocalHost } from "./local-host.mjs";
+
 export class RecoveryLinkError extends Error {
   constructor(code) {
     super(code);
@@ -5,8 +7,6 @@ export class RecoveryLinkError extends Error {
     this.code = code;
   }
 }
-
-const LOCAL_HTTP_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 export function assertResetPasswordUrl(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 2048) {
@@ -20,7 +20,7 @@ export function assertResetPasswordUrl(value) {
   }
   const https = url.protocol === "https:";
   const httpLocal =
-    url.protocol === "http:" && LOCAL_HTTP_HOSTS.has(url.hostname);
+    url.protocol === "http:" && isLocalHost(url.hostname);
   if (!https && !httpLocal) throw new RecoveryLinkError("reset_url");
   if (url.username || url.password) throw new RecoveryLinkError("reset_url");
   if (url.search || url.hash) throw new RecoveryLinkError("reset_url");

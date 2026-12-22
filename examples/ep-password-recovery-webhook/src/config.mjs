@@ -1,6 +1,8 @@
 import { createDedupe } from "./dedupe.mjs";
+import { isLocalHost } from "./local-host.mjs";
+import { assertMailbox } from "./mailbox.mjs";
 import { assertResetPasswordUrl } from "./recovery-link.mjs";
-import { assertMailbox, createSmtpSender } from "./smtp.mjs";
+import { createSmtpSender } from "./smtp.mjs";
 import { DEFAULT_EMAIL_DEADLINE_MS } from "./webhook.mjs";
 
 export class ConfigError extends Error {
@@ -10,8 +12,6 @@ export class ConfigError extends Error {
     this.code = code;
   }
 }
-
-const LOCAL_SMTP_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 function requiredText(value, code, { min = 1, max = 2048 } = {}) {
   if (typeof value !== "string" || value.length < min || value.length > max) {
@@ -74,7 +74,7 @@ export function smtpOptionsFromEnv(env) {
   ) {
     throw new ConfigError("config_smtp_tls");
   }
-  const local = LOCAL_SMTP_HOSTS.has(host);
+  const local = isLocalHost(host);
   if (allowInsecure && (!local || secure)) throw new ConfigError("config_smtp_tls");
 
   return {
@@ -115,7 +115,7 @@ export function configFromEnv(env = process.env, options = {}) {
   const port =
     env.PORT === undefined || env.PORT === ""
       ? 8080
-      : requiredInteger(env.PORT, 0, 65535, "config_port");
+      : requiredInteger(env.PORT, 1, 65535, "config_port");
 
   const deadlineMs = optionalInteger(
     env.EMAIL_DEADLINE_MS,

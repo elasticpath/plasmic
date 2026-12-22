@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { isLocalHost } from "./local-host.mjs";
 import { assertMailbox } from "./mailbox.mjs";
 
 export class EmailDeliveryError extends Error {
@@ -8,8 +9,6 @@ export class EmailDeliveryError extends Error {
     this.code = code;
   }
 }
-
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 function assertRecoveryUrl(value) {
   if (typeof value !== "string" || /[\r\n]/.test(value) || value.length > 4096) {
@@ -21,7 +20,7 @@ function assertRecoveryUrl(value) {
   } catch {
     throw new EmailDeliveryError("message");
   }
-  const local = LOCAL_HOSTS.has(url.hostname);
+  const local = isLocalHost(url.hostname);
   const allowed =
     url.protocol === "https:" || (url.protocol === "http:" && local);
   if (!allowed || url.username || url.password || url.search) {
@@ -67,7 +66,7 @@ export function buildSmtpTransportOptions(options) {
 }
 
 export function createSmtpSender(options) {
-  const local = LOCAL_HOSTS.has(options.host);
+  const local = isLocalHost(options.host);
   if (options.ignoreTLS && !local) {
     return async function send() {
       throw new EmailDeliveryError("smtp");
@@ -103,5 +102,3 @@ export function createSmtpSender(options) {
     }
   };
 }
-
-export { assertMailbox };

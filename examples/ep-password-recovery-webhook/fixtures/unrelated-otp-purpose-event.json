@@ -1,0 +1,16 @@
+{
+  "id": "00000000-0000-4000-8000-000000000003",
+  "triggered_by": "one-time-password-token-request.created",
+  "attempt": 1,
+  "integration": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "integration_type": "webhook"
+  },
+  "payload": {
+    "purpose": "synthetic-unrelated-otp-purpose",
+    "one_time_password_token": "synthetic-unrelated-token",
+    "user_authentication_info": {
+      "email": "shopper@example.invalid"
+    }
+  }
+}

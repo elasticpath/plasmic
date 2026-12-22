@@ -59,6 +59,9 @@ function classify(parsed) {
     wipeCredential(payload);
     return { action: "malformed" };
   }
+  // A recognizable OTP event with another purpose is acknowledged even when
+  // recovery-specific OTP or recipient fields are absent. reset_password still
+  // requires those fields below.
   if (payload.purpose !== PURPOSE) {
     wipeCredential(payload);
     return { action: "ignore", code: "ignored_purpose" };

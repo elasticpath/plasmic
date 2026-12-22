@@ -19,6 +19,12 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const FIXTURE = JSON.parse(
   readFileSync(path.join(ROOT, "fixtures/reset-password-event.json"), "utf8")
 );
+const UNRELATED_FIXTURE = JSON.parse(
+  readFileSync(
+    path.join(ROOT, "fixtures/unrelated-otp-purpose-event.json"),
+    "utf8"
+  )
+);
 const OTP = FIXTURE.payload.one_time_password_token;
 const EMAIL = FIXTURE.payload.user_authentication_info.email;
 const RESET_URL = "https://shop.example/account/password";
@@ -155,13 +161,49 @@ test("a different event type is acknowledged and ignored", async () => {
 
 test("an unrelated OTP purpose is acknowledged and the OTP is not sent", async () => {
   const hook = harness();
-  const result = await hook.post(
-    envelope({
-      payload: { purpose: "passwordless_authentication" },
-    })
-  );
+  const result = await hook.post(UNRELATED_FIXTURE);
   assert.equal(result.status, 204);
   assert.equal(result.code, "ignored_purpose");
+  assert.equal(hook.calls.length, 0);
+});
+
+test("an unrelated OTP purpose does not require recovery OTP or recipient fields", async () => {
+  const hook = harness();
+  const missingRecoveryFields = {
+    triggered_by: "one-time-password-token-request.created",
+    payload: { purpose: UNRELATED_FIXTURE.payload.purpose },
+  };
+  const result = await hook.post(missingRecoveryFields);
+  assert.equal(result.status, 204);
+  assert.equal(result.code, "ignored_purpose");
+  assert.equal(hook.calls.length, 0);
+});
+
+test("malformed OTP events are rejected instead of acknowledged", async () => {
+  const hook = harness();
+  const missingPurpose = {
+    triggered_by: "one-time-password-token-request.created",
+    payload: {
+      one_time_password_token: OTP,
+      user_authentication_info: { email: EMAIL },
+    },
+  };
+  const nonStringPurpose = envelope({ payload: { purpose: 1 } });
+  const missingPayload = {
+    triggered_by: "one-time-password-token-request.created",
+  };
+  const resetWithoutRecipient = envelope();
+  delete resetWithoutRecipient.payload.user_authentication_info.email;
+  for (const body of [
+    missingPurpose,
+    nonStringPurpose,
+    missingPayload,
+    resetWithoutRecipient,
+  ]) {
+    const result = await hook.post(body);
+    assert.equal(result.status, 400);
+    assert.equal(result.code, "malformed");
+  }
   assert.equal(hook.calls.length, 0);
 });
 
@@ -329,10 +371,12 @@ test("startup rejects invalid configuration without echoing it", () => {
     assert.equal(error.message, "config_sender");
     return true;
   });
-  assert.throws(() => configFromEnv(baseEnv({ PORT: "70000" })), (error) => {
-    assert.equal(error.message, "config_port");
-    return true;
-  });
+  for (const port of ["0", "-1", "abc", "1.5", "65536", "70000"]) {
+    assert.throws(() => configFromEnv(baseEnv({ PORT: port })), (error) => {
+      assert.equal(error.message, "config_port");
+      return true;
+    });
+  }
   assert.throws(() => configFromEnv(baseEnv({ HOST: "http://0.0.0.0" })), (error) => {
     assert.equal(error.message, "config_host");
     return true;
@@ -354,6 +398,8 @@ test("startup accepts the reset page URL, host, and port", () => {
   assert.equal(config.resetPasswordUrl, "http://localhost:3000/custom-reset");
   assert.equal(config.host, "0.0.0.0");
   assert.equal(config.port, 9090);
+  assert.equal(configFromEnv(baseEnv({ PORT: "1" })).port, 1);
+  assert.equal(configFromEnv(baseEnv({ PORT: "65535" })).port, 65535);
   assert.equal(typeof config.send, "function");
 });
 
