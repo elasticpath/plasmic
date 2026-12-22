@@ -110,8 +110,10 @@ is meant to reflect what a customer installs.
 
 Password recovery request and password reset run in this storefront through
 the Elastic Path package. The package does not send the recovery message and
-does not register a webhook. Host that part with the
-[password-recovery webhook example](../ep-password-recovery-webhook/README.md).
+does not register a webhook. The hosting application is responsible for
+delivering recovery emails. It can use the standalone
+[password-recovery webhook example](../ep-password-recovery-webhook/README.md)
+as one implementation.
 
 Point `RESET_PASSWORD_URL` at the full URL of the page that contains
 **EP Account Password Reset Form Provider**. The recovery request page is a

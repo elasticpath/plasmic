@@ -1,11 +1,13 @@
 # Password-recovery webhook
 
-This example is a small Node.js process a store hosts itself. Elastic Path
-calls it when a one-time password is created. If the event's purpose is
-`reset_password`, the process builds a recovery link and sends it through
-SMTP. It does not redeem the recovery one-time password, change a password,
-or sign the shopper in. The hosting application sends that email. The
-Plasmic recovery and reset forms do not.
+This example is a small Node.js process a store can host itself. It is one
+possible implementation for recovery-email delivery, not a required
+dependency of the Plasmic package. Elastic Path calls a one-time-password
+webhook event when a one-time password is created. If the event's purpose
+is `reset_password`, the process builds a recovery link and sends it
+through SMTP. It does not redeem the recovery one-time password, change a
+password, or sign the shopper in. The hosting application is responsible
+for sending that email. The Plasmic recovery and reset forms do not.
 
 The Elastic Path Plasmic package owns the Password Recovery Request form and
 the Password Reset form. It does not register this webhook and it does not
@@ -199,7 +201,7 @@ If the proxy logs request bodies, the recovery one-time password is in that
 log. Turn body logging off for this route at the proxy, the load balancer,
 and the application monitor. The published webhook example also shows
 `integration.configuration`, which can include the shared secret. Whether a
-live one-time-password event includes that object was not recorded
+live one-time-password webhook event includes that object was not recorded
 separately. Treat the raw body as secret either way.
 
 This process logs only fixed codes (`accepted`, `auth_rejected`,
@@ -218,13 +220,13 @@ The comparison uses SHA-256 and `timingSafeEqual` before the request body is
 buffered or parsed. A missing or wrong secret is HTTP 401 and the body is
 not treated as an event.
 
-An integration that observes this event receives every one-time-password
-purpose, including passwordless login, not only `reset_password`. This
-receiver answers HTTP 204 for any other purpose and does not send mail for
-it. It also does not redeem those one-time passwords. A recognizable OTP
-event with another purpose is acknowledged even when the recovery
-one-time password or recipient field is absent. Other subscribers on
-the same store still receive the event.
+An integration that observes this one-time-password webhook event receives
+every purpose, including passwordless login, not only `reset_password`.
+This receiver answers HTTP 204 for any other purpose and does not send
+mail for it. It also does not redeem those one-time passwords. A
+recognizable one-time-password webhook event with another purpose is
+acknowledged even when the recovery one-time password or recipient field
+is absent. Other subscribers on the same store still receive the event.
 
 Coordinate with the owners of existing integrations before you add or change
 a subscription. Do not disable a production or Customer Portal integration
@@ -241,8 +243,8 @@ recovery one-time passwords will cause that.
 | Health check `GET /healthz` | 200 | empty |
 | Message accepted, duplicate, ignored event, or ignored purpose | 204 | empty |
 | Secret missing or wrong | 401 | empty |
-| Event shape is not the verified `reset_password` payload | 400 | empty |
-| `reset_password` recipient is not a single bare mailbox | 400 | empty |
+| Event shape is not the verified `reset_password` payload, including a missing, empty, or non-string recipient | 400 | empty |
+| `reset_password` recipient is present but is not a single bare mailbox | 400 | empty |
 | Authenticated body larger than 64 KiB | 413 | empty |
 | Method other than `POST` on `/` | 405 | empty |
 | Any other path | 404 | empty |
@@ -253,18 +255,19 @@ retry. The body stays empty so a response cannot echo the request.
 
 A `reset_password` event is malformed when `payload.purpose` is not a string,
 when `payload.one_time_password_token` is missing or empty, or when
-`payload.user_authentication_info.email` is missing. A purpose nested only
-under `payload.data` does not match the structure that was verified and is
-rejected. Those cases log `malformed`. Any other purpose string, including a
-passwordless-login purpose, is ignored. The exact purpose string Elastic Path
-uses for passwordless login was not verified here.
+`payload.user_authentication_info.email` is missing, empty, or not a string.
+A purpose nested only under `payload.data` does not match the structure that
+was verified and is rejected. Those cases return HTTP 400 and log
+`malformed`. Any other purpose string, including a passwordless-login
+purpose, is ignored. The exact purpose string Elastic Path uses for
+passwordless login was not verified here.
 
 An authenticated `reset_password` event whose recipient is present but is not
-a single bare mailbox returns HTTP 400, logs `invalid_recipient`, and does
-not send mail. That is intentional. HTTP 204 would tell Elastic Path the
-delivery succeeded and the shopper would never receive the recovery email.
-HTTP 400 leaves the failure visible so an operator can inspect the event
-and the store's email field. The log line is only the fixed code
+a single bare mailbox also returns HTTP 400, logs `invalid_recipient`, and
+does not send mail. That is intentional. HTTP 204 would tell Elastic Path
+the delivery succeeded and the shopper would never receive the recovery
+email. HTTP 400 leaves the failure visible so an operator can inspect the
+event and the store's email field. The log line is only the fixed code
 `invalid_recipient`. It does not include the email address, the raw payload,
 the recovery one-time password, or the recovery link. Retries will keep
 failing until the recipient is a mailbox this process can send to. Do not
@@ -333,8 +336,12 @@ This process is a single-instance reference. Before production use:
 
 ## Verified and not verified
 
-Verified on a live `reset_password` delivery that this kind of receiver
-accepted and mailed:
+This receiver was manually tested end to end with a dedicated
+non-production webhook and SMTP delivery. A password recovery request
+triggered the receiver, the recovery email was sent, the recovery link
+opened the Password Reset page, and the account password was changed.
+Signing in with the previous password failed, and signing in with the new
+password succeeded. That test confirmed:
 
 - `triggered_by` is `one-time-password-token-request.created`
 - `payload.purpose` is `reset_password`
@@ -343,9 +350,10 @@ accepted and mailed:
 - Those fields were on `payload`, not under `payload.data`
 
 `fixtures/reset-password-event.json` uses that shape with synthetic values.
-`fixtures/unrelated-otp-purpose-event.json` is a recognizable OTP event whose
-purpose is the synthetic value `synthetic-unrelated-otp-purpose`. That
-purpose is not a verified Elastic Path passwordless-login string.
+`fixtures/unrelated-otp-purpose-event.json` is a recognizable
+one-time-password webhook event whose purpose is the synthetic value
+`synthetic-unrelated-otp-purpose`. That purpose is not a verified Elastic
+Path passwordless-login string.
 `id`, `attempt`, and `integration` are included from the published webhook
 envelope. They are not required for delivery.
 
@@ -388,8 +396,8 @@ curl -D - -o /dev/null \
 ```
 
 The fixture recipient is `shopper@example.invalid`. Do not paste a live
-webhook body into a shell, a ticket, or a log. The fixture token is
-synthetic. It will not reset a password.
+webhook body into a shell, a ticket, or a log. The fixture recovery
+one-time password is synthetic. It will not reset a password.
 
 ## Integration test
 
@@ -423,13 +431,14 @@ one-time password remains valid.
   header is absent. The process does not print either value. The body is
   not accepted as an event.
 - HTTP 400 with log code `malformed`. The event name matched, but the
-  payload did not have `purpose`, a recovery one-time password, or a
-  recipient field at the fields above. A purpose other than `reset_password`
-  is HTTP 204, not 400.
+  payload did not have `purpose` or a recovery one-time password, or the
+  recipient was missing, empty, or not a string. A purpose other than
+  `reset_password` is HTTP 204, not 400.
 - HTTP 400 with log code `invalid_recipient`. The `reset_password` event
-  included a recipient that is not a single bare mailbox, such as a display
-  name or address list. No email is sent. The log does not include the
-  address, payload, recovery one-time password, or recovery link.
+  included a recipient that is present but is not a single bare mailbox,
+  such as a display name or address list. No email is sent. The log does
+  not include the address, payload, recovery one-time password, or recovery
+  link.
 - HTTP 204 and no message. The purpose was ignored, or this recovery
   one-time password was already mailed by this process.
 - HTTP 503. The email adapter failed, the send deadline expired, or another
